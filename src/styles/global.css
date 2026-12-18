@@ -1459,7 +1459,7 @@ body.view-capture #root {
 .ask-row{justify-content:center;gap:1px}
 .ask-row i{height:18px;border-left:1px solid var(--border);margin:0 3px}
 .ask-row button,.ask-composer button{border:none;color:var(--text);background:none;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;height:30px;width:30px}
-.ask-row button:hover,.ask-composer button:hover,.ask-bottom select:hover{background:var(--surface-subtle)}
+.ask-row button:hover,.ask-composer button:hover{background:var(--surface-subtle)}
 .ask-row button.chosen,.ask-bottom button.chosen{background:var(--text);color:var(--surface-solid)}
 .ask-row.palette{margin:5px auto 0;gap:8px;width:max-content;padding:6px 12px}
 .palette button{width:17px;height:17px;border:1px solid #8885;border-radius:50%}
@@ -1467,10 +1467,8 @@ body.view-capture #root {
 .palette input[type=range]{width:86px;accent-color:var(--text)}
 #annotation{position:fixed;z-index:45;padding:0;margin:0;border:none;border-radius:0;outline:1px dashed white;box-shadow:0 0 0 2px #333;resize:none;background:#17181b35;white-space:pre-wrap;word-break:break-all;overflow:hidden;user-select:text}
 .ask-composer{position:relative;padding:6px 8px}
-.ask-composer textarea,.ask-bottom select{border:0;background:none;outline:none;box-shadow:none;resize:none;color:var(--text);font:inherit}
+.ask-composer textarea{border:0;background:none;outline:none;box-shadow:none;resize:none;color:var(--text);font:inherit}
 .ask-composer textarea{padding:4px 6px;display:block;width:100%;font-size:14px;line-height:1.5;user-select:text}
-.ask-bottom select{max-width:65%;field-sizing:content;cursor:pointer;border-radius:7px;font-size:13px;padding:5px}
-.ask-bottom option{background:var(--surface-solid)}
 .ask-bottom .chosen{margin-left:auto;border-radius:50%}
 .ask-menu{position:absolute;bottom:42px;left:5px;z-index:5}
 .ask-menu button{width:100%;padding:5px;display:flex;justify-content:start;gap:8px}
@@ -1506,7 +1504,24 @@ body.view-capture #root {
 .ref-preview button:first-of-type{margin-left:auto}
 .ref-preview p{font-size:14px;line-height:1.65;max-height:calc(100vh - 260px);overflow:auto;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
 .ask-menu{max-height:calc(100vh - 100px);overflow:auto;width:194px}
-.task-grid{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--border);padding-bottom:4px;margin-bottom:4px}
-.task-grid button{justify-content:center}
 .ask-menu button:disabled{opacity:.45}
 @media(max-height:340px){.ask-composer textarea{height:32px}.ask-refs{max-height:40px}.result-header{padding-block:3px}.result-body{padding-block:4px}.ref-preview p{max-height:45px}}
+.sent-refs{display:flex;flex-direction:column;align-items:flex-end;gap:5px;margin:4px 0 12px}
+.sent-refs>div{max-width:85%;border-radius:12px;background:var(--surface-subtle);overflow:hidden}
+.sent-refs>div.expanded{max-width:100%}
+.sent-card{display:block;max-width:100%;border:none;cursor:pointer;color:var(--text-secondary);background:transparent;padding:7px 11px;text-align:left;font:inherit;font-size:13px}
+.sent-card span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sent-card img{display:block;max-width:100%;max-height:80px;border-radius:6px}
+.expanded .sent-card span{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.expanded .sent-card img{max-height:none}
+.delete-answer:hover{color:var(--danger)}
+.ask-bottom .picker{position:relative;min-width:0;max-width:44%}
+.ask-bottom .mode{flex:none}
+.ask-composer .picker button{width:auto;max-width:100%;font-size:13px;padding:0 8px;gap:6px}
+.picker button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ask-composer .picker button[aria-expanded=true],.picker button[aria-checked=true]{background:var(--surface-subtle)}
+.picker-list{position:absolute;z-index:6;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);transform-origin:50% 100%;animation:picker-open .14s ease-out;width:140px;max-height:calc(100vh - 96px);overflow-y:auto;background:var(--surface-solid);border:1px solid var(--border);border-radius:12px;padding:5px;box-shadow:var(--shadow-pill)}
+.ask-composer .picker-list button{width:100%;justify-content:space-between}
+.picker-list svg{flex:none}
+@keyframes picker-open{from{opacity:0;transform:translateX(-50%) scale(.9)}to{opacity:1;transform:translateX(-50%) scale(1)}}
+@media(prefers-reduced-motion:reduce){.picker-list{animation:none}}

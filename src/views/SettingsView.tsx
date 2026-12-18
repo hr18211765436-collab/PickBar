@@ -620,7 +620,7 @@ export function SettingsView() {
             <div className="field-row">
               <div>
                 <div className="field-label">工具栏动作</div>
-                <div className="field-desc">只留你高频使用的动作，保持悬浮条极简紧凑</div>
+                <div className="field-desc">翻译、解释、总结、搜索、润色也同步到对话框的工作模式列表。</div>
               </div>
               <div className="action-chips">
                 {ALL_ACTIONS.map((a) => (

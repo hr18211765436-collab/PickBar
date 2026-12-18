@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
 import {
   Check,Clock,Copy,Languages,Loader2,MoreHorizontal,Pin,QrCode,Replace,
-  RotateCcw,Settings,ShieldAlert,Star,Volume2,VolumeX,X
+  RotateCcw,Trash2,Settings,ShieldAlert,Star,Volume2,VolumeX,X
 } from 'lucide-react'
 import {Composer,AskRef,combine,imageTasks,textTasks} from '../components/Composer'
 import {SimpleMarkdown} from '../lib/markdown'
@@ -15,7 +15,7 @@ const channels:Record<string,string>={
  doubao_http:'豆包直连',doubao_vision:'豆包识图',doubao_webview:'豆包网页通道',
  cache:'本地缓存',history:'查词历史',openai:'自定义兼容 API',doubao:'豆包'
 }
-type Turn={id:string;question:string;answer:string;action:string;lang:string;channel:string}
+type Turn={refs:AskRef[];id:string;question:string;answer:string;action:string;lang:string;channel:string}
 const translation=(task:string)=>task==='translate'||task==='ocr_translate'
 function sourceLang(text:string){
  if(/[ぁ-ヿ]/.test(text))return '日语'
@@ -45,6 +45,8 @@ export function ResultView(){
  const [backend,setBackend]=useState<BackendKind>('doubao')
  const config=useRef<AppConfig>()
  const previous=useRef<BackendKind>()
+ const [enabled,setEnabled]=useState<string[]>([])
+ const [expanded,setExpanded]=useState('')
  const [model,setModel]=useState('自定义 API')
  const body=useRef<HTMLDivElement>(null)
  const streaming=!!active
@@ -63,11 +65,11 @@ export function ResultView(){
  }
  function open(s:ResultOpenPayload|null,history?:HistoryItem){
   stopSpeaking();setSpeaking('');setHistoryOpen(false);setErrorInfo(null);setMore('')
-  setRefs(s?initialRefs(s):[])
-  // Raw content belongs only to removable reference cards.
+  setExpanded('')
   setSession(s?{...s,text:'',imageDataUrl:null}:null)
   const initial=s&&s.action!=='ask'&&(s.mode!=='input'||s.text)
-  setTurns(initial?[{id:s.requestId,question:'',answer:history?.resultText||'',action:s.action,
+  setRefs(s&&!initial?initialRefs(s):[])
+  setTurns(initial?[{refs:initialRefs(s),id:s.requestId,question:'',answer:history?.resultText||'',action:s.action,
     lang:s.targetLang,channel:history?'history':''}]:[])
   track(initial&&!history?s.requestId:'')
   setBackend(config.current?.backend||'doubao')
@@ -79,7 +81,7 @@ export function ResultView(){
   void invoke<string>('get_effective_theme').then(applyResolvedTheme)
   function configure(cfg:AppConfig){
    if(!config.current||config.current.backend!==cfg.backend)setBackend(cfg.backend)
-   config.current=cfg;setModel(cfg.openai.model||'自定义 API')
+   setEnabled(cfg.enabledActions);config.current=cfg;setModel(cfg.openai.model||'自定义 API')
   }
   void invoke<AppConfig>('get_config').then(configure)
   const listeners=[
@@ -127,29 +129,35 @@ export function ResultView(){
  async function send(action:string,draft:string,index=turns.length,language?:string):Promise<boolean>{
   if(current.current)return false
   const chat=action==='ask'
-  const images=refs.filter(r=>r.kind==='image').map(r=>r.value)
-  const texts=refs.filter(r=>r.kind==='text').map(r=>r.value)
-  if(!chat&&!refs.length&&draft)texts.push(draft)
+  const retry=turns[index]
+  const materials=retry?retry.refs:[...refs]
+  if(!retry&&!chat&&draft)materials.push({kind:'text',value:draft})
   if(chat&&!draft.trim())return false
-  if(!chat&&(!texts.length&&!images.length||action.startsWith('ocr_')!==!!images.length)){
-   setErrorInfo({code:'reference',message:'引用已改变，请从 ＋ 菜单选择适合当前材料的操作。'})
+  const prior=chat?turns.slice(0,index).filter(t=>t.answer):[]
+  const images=[...prior.flatMap(t=>t.refs),...materials].filter(r=>r.kind==='image').map(r=>r.value)
+  const texts=materials.filter(r=>r.kind==='text').map(r=>r.value)
+  if(!chat&&(!materials.length||action.startsWith('ocr_')!==!!images.length)){
+   setErrorInfo({code:'reference',message:'请先添加此模式需要的材料。'})
    return false
   }
   if((previous.current||config.current?.backend||'doubao')!==backend&&!confirm('即将把本次材料发送给切换后的服务商，继续吗？'))return false
   const id=crypto.randomUUID()
   const lang=language||(config.current?.defaultTargetLang&&config.current.defaultTargetLang!=='auto'
     ?config.current.defaultTargetLang:!images.length&&sourceLang(texts.join(''))==='中文'?'en':'zh')
-  const turn:Turn={id,action,question:chat?draft:'',answer:'',lang,channel:''}
-  const context=chat?turns.slice(0,index).filter(t=>t.answer).map(t=>'用户：'+(t.question||labels[t.action]||t.action)+'\n助手：'+t.answer):[]
+  const turn:Turn={refs:materials,id,action,question:chat?draft:'',answer:'',lang,channel:''}
+  const context=prior.map(t=>[
+   ...t.refs.filter(r=>r.kind==='text').map(r=>r.value),
+   '用户：'+(t.question||labels[t.action]||t.action),'助手：'+t.answer
+  ].join('\n'))
   const reference=[...texts,...context].join('\n\n')
   setMore('');setErrorInfo(null);track(id)
   try{
    const image=await combine(images)
    if(current.current!==id)return false
-   if(!chat&&!refs.length&&draft)setRefs([{kind:'text',value:draft}])
    setTurns(old=>index===old.length?[...old,turn]:old.map((t,i)=>i===index?turn:t))
    previous.current=backend
    await invoke('ask_question',{requestId:id,question:turn.question,reference,image,backend,action,targetLang:lang})
+   if(!retry)setRefs(old=>old.filter(ref=>!materials.includes(ref)))
    return true
   }catch(e){
    if(current.current===id){track('');setErrorInfo({code:'api_error',message:String(e),id})}
@@ -162,16 +170,29 @@ export function ResultView(){
  }
  function renderTurn(t:Turn,i:number){
   const isTranslation=translation(t.action)
-  const text=refs.find(r=>r.kind==='text')?.value||''
+  const text=t.refs.find(r=>r.kind==='text')?.value||''
   return <div className="answer-turn" key={t.id}>
+   {!!t.refs.length&&<div className="sent-refs">
+    {t.refs.map((ref,j)=>{
+     const key=t.id+'-'+j
+     const open=expanded===key
+     return <div key={key} className={open?'expanded':''}>
+      <button className="sent-card" title={open?'收起引用':'展开引用'} aria-expanded={open} onClick={()=>setExpanded(open?'':key)}>
+       {ref.kind==='image'?<img src={ref.value} alt="已发送图片"/>:<span>{ref.value}</span>}
+      </button>
+      {open&&ref.kind==='text'&&<button className="icon-btn" title="朗读原文" onClick={()=>speak(key,ref.value)}><Volume2 size={15}/></button>}
+     </div>
+    })}
+   </div>}
    {t.question?<div className="ask-question">{t.question}</div>:<div className="task-title">
     {isTranslation&&<Languages size={15}/>}
     {labels[t.action]||'即问'}
     {isTranslation&&<> · {t.action==='ocr_translate'?'自动检测':sourceLang(text)} →
-     <select title="切换目标语言" value={t.lang} disabled={streaming||!refs.length} onChange={e=>rerun(i,e.target.value)}>
+     <select title="切换目标语言" value={t.lang} disabled={streaming||!t.refs.length} onChange={e=>rerun(i,e.target.value)}>
       {TARGET_LANGUAGES.filter(l=>l.code!=='auto').map(l=><option key={l.code} value={l.code}>{l.label}</option>)}
      </select></>}
    </div>}
+   {!t.answer&&t.id!==active&&errorInfo?.id!==t.id&&<button className="icon-btn" title="重新生成" disabled={streaming} onClick={()=>rerun(i)}><RotateCcw size={15}/></button>}
    {t.answer&&<SimpleMarkdown content={t.answer}/>}
    {t.id===active?(t.answer?<span className="streaming-dot"/>:<div className="loading-state"><Loader2 size={15} className="spin"/>{status||'正在思考…'}</div>):
     t.answer&&<div className="answer-tools">
@@ -181,7 +202,12 @@ export function ResultView(){
      <button className="icon-btn" title={speaking===t.id?'停止朗读':'朗读'} onClick={()=>speak(t.id,t.answer)}>
       {speaking===t.id?<VolumeX size={16}/>:<Volume2 size={16}/>}</button>
      {session?.editable&&<button className="icon-btn" title="原位替换" onClick={()=>void invoke('replace_selection_text',{text:t.answer.trim()})}><Replace size={15}/></button>}
-     <button className="icon-btn" title="更多" aria-expanded={more===t.id} onClick={()=>setMore(more===t.id?'':t.id)}><MoreHorizontal size={17}/></button>
+     <button className="icon-btn delete-answer" title="删除回复" aria-label="删除回复" disabled={streaming} onClick={()=>{
+      if(speaking===t.id){stopSpeaking();setSpeaking('')}
+      setMore('')
+      setTurns(old=>old.map(v=>v.id===t.id?{...v,answer:'',channel:''}:v))
+     }}><Trash2 size={15}/></button>
+     <button className="icon-btn" title="更多"  aria-expanded={more===t.id} onClick={()=>setMore(more===t.id?'':t.id)}><MoreHorizontal size={17}/></button>
      {more===t.id&&<span className="channel-detail">{channels[t.channel]||t.channel||'渠道未提供'}</span>}
     </div>}
   </div>
@@ -289,7 +315,7 @@ export function ResultView(){
     </>}
    </div>
    <div className="result-footer" style={historyOpen?{display:'none'}:undefined}>
-    <Composer session={session} refs={refs} setRefs={setRefs} streaming={streaming} answered={!!turns.length}
+    <Composer enabled={enabled} session={session} refs={refs} setRefs={setRefs} streaming={streaming} answered={!!turns.length}
      backend={backend} model={model} setBackend={setBackend} lookup={lookup} onSend={send} onStop={stop}
      onFail={message=>setErrorInfo({code:'api_error',message})} onSpeak={text=>speak('source',text)}/>
    </div>
