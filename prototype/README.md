@@ -8,3 +8,7 @@
 ## 范围
 这是交互样稿。回答、翻译、OCR 与模型均为固定演示，内容不随输入真实推理。置顶只展示状态，页面不模拟完整多窗口、系统热键、全局取词、持久化、自动清理、完整 Markdown、真实服务和所有设置。图标是 SVG 方向稿。正式目标见 ../docs/PRODUCT.md。
 测试需要 puppeteer-core 和 Edge，可设 ASKNOW_BROWSER。运行 node prototype/test.cjs 可重建两张预览并检查主要路径。icons.js 来源为 lucide-react 0.469.0，许可见 LUCIDE-LICENSE.txt。
+
+### 调整标注
+在同一次编辑中点矩形边线或文字选中，拖八个控制点改变大小，拖边线或文字移动。文字单击创建，双击改字，Enter 确认，Shift+Enter 换行，Esc 取消输入。左右控制点调整换行宽度，角点同步改变字号。提交图片时去除控制点、合并图层，再打开合成图可新增标注。
+运行 node prototype/stability.cjs 检查三种视口的悬停稳定性、标注和输入交互。

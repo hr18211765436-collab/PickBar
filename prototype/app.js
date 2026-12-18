@@ -15,7 +15,7 @@ $('logo').src='brand/'+brand+'.svg'
 function dark(v){theme=v||(theme==='浅色'?'深色':'浅色');document.body.classList.toggle('dark',theme==='深色'||theme==='跟随系统'&&matchMedia('(prefers-color-scheme:dark)').matches);chromeUI()}
 function go(n){cn=base=ctx=null;shapes=[];undo=[];redo=[];
 page=n;chromeUI();scene.className='';scene.innerHTML=card.innerHTML='';card.removeAttribute('style');draft='';turns=[];refs=[];pinned=false;session=0;adding=false;editing=-1
-$('hint').textContent=['拖选英文体验划词，或直接点击浮栏','在图上拖动标注，双击翻译','可粘贴文字或图片 · Enter 发送','尝试追问或切换模型'][n]
+$('hint').textContent=['拖选英文体验划词，或直接点击浮栏','在图上拖动标注，双击翻译','可粘贴文字或图片','尝试追问或切换模型'][n]
 if(n===0){selected=original;article();action('翻译')}
 if(n===1)capture()
 if(n===2){title='提问';render(true)}
@@ -46,10 +46,10 @@ if(t==='翻译')return '提取练习让学习者主动回忆信息，而非简�
 return turns.length?'可以从一个两分钟的小练习开始。合上书，写出三个要点，再打开书核对。隔天重新尝试，看看哪些部分还需要复习。':'这段话讲的是「主动回忆」。尝试自己找回知识的过程，能帮助你巩固记忆。比如读完一章后，先不看书，用自己的话概括核心观点。'
 }
 function render(focus=false){
-card.innerHTML=`<div class="top"><b>${esc(title)}</b><div class="row"><select aria-label="切换模型" onchange="model=this.value;toast('模拟切换 · 保留上下文')">${opts(models,model)}</select>${btn('Pin','置顶','pinned=!pinned;render()',pinned?'active':'')}${btn('X','关闭','closeCard()')}</div></div>
+card.innerHTML=`<div class="top"><b>${esc(title)}</b><div class="row">${btn('Pin','置顶','pinned=!pinned;render()',pinned?'active':'')}${btn('X','关闭','closeCard()')}</div></div>
 <div class="scroll">${turns.map((x,i)=>`<div>${x.refs.map(v=>`<div class="quote">${pic(v)?'<img src="'+esc(v)+'">':esc(v)}</div>`).join('')}${x.q?'<div class="bubble">'+esc(x.q)+'</div>':''}<div class="answer"><div class="row muted"><img src="brand/${brand}.svg" width="19">${esc(x.m||model)} · 示例</div><h3>${i===0&&!x.q?esc(title)+'结果':''}</h3>${esc(x.a).replace(/\n\npnpm install\npnpm dev/,'<pre>pnpm install<br>pnpm dev</pre>').replaceAll('\n','<br>')}</div><div class="row tight actions">${btn('Copy','复制','copy(turns['+i+'].a)')+btn('RotateCcw','重新生成','regen('+i+')')+btn('Volume2','朗读','speak(turns['+i+'].a)')+btn('Trash2','删除','turns.splice('+i+',1);render()')}</div></div>`).join('')}</div>
 <div class="compose"><div class="chips">${refs.map((v,i)=>`<div class="chip row tight"><button title="点击图片继续标注" onclick="editRef(${i})">${pic(v)?'<img src="'+esc(v)+'">':esc(v.slice(0,30))}</button>${btn('X','移除','refs.splice('+i+',1);render(true)')}</div>`).join('')}</div>
-<textarea id="input" rows="${turns.length?1:3}" placeholder="${turns.length?'继续提问…':'有什么想问的？'}"></textarea><div class="row">${btn('Plus','添加引用','more()')}<small>${refs.length?refs.length+' 份引用':'Shift + Enter 换行'}</small>${btn('ArrowUp','发送','send()','primary')}</div></div>`
+<textarea id="input" rows="${turns.length?1:3}" placeholder="${turns.length?'继续提问…':'有什么想问的？'}"></textarea><div class="row">${btn('Plus','添加引用','more()')}<select aria-label="切换模型" onchange="model=this.value;toast('模拟切换 · 保留上下文')">${opts(models,model)}</select>${btn('ArrowUp','发送','send()','primary')}</div></div>`
 let el=$('input');el.value=draft;el.oninput=()=>draft=el.value;el.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();send()}}
 if(focus)el.focus()
 let s=card.querySelector('.scroll');s.scrollTop=s.scrollHeight
@@ -69,3 +69,27 @@ async function loadFile(file){try{let im=await createImageBitmap(file),c=documen
 document.onpaste=e=>{if(modal.open||scene.querySelector('canvas'))return;let f=e.clipboardData.files[0];if(f?.type.startsWith('image/')){e.preventDefault();if(!card.innerHTML)go(2);loadFile(f)}}
 function editRef(i){if(pic(refs[i])){editing=i;adding=true;capture(refs[i])}else{let s=prompt('引用文字',refs[i]);if(s){refs[i]=s;render(true)}}}
 
+
+// Keep hover labels out of scrollable panels, including modal dialogs.
+const tip=document.createElement('div')
+tip.id='hoverLabel'
+let tipTimer
+function hideTip(){clearTimeout(tipTimer);tip.remove()}
+document.addEventListener('pointerover',e=>{
+ const button=e.target.closest('[data-tip]')
+ if(!button||button.contains(e.relatedTarget))return
+ hideTip()
+ tipTimer=setTimeout(()=>{
+  if(!button.isConnected||!button.matches(':hover'))return
+  tip.textContent=button.dataset.tip
+  ;(button.closest('dialog')||document.body).append(tip)
+  const r=button.getBoundingClientRect()
+  tip.style.left=Math.max(5,Math.min(document.documentElement.clientWidth-tip.offsetWidth-5,r.x+(r.width-tip.offsetWidth)/2))+'px'
+  tip.style.top=(r.top>tip.offsetHeight+10?r.top-tip.offsetHeight-7:r.bottom+7)+'px'
+ },350)
+})
+document.addEventListener('pointerout',e=>{
+ const b=e.target.closest('[data-tip]')
+ if(b&&!b.contains(e.relatedTarget))hideTip()
+})
+for(const name of ['pointerdown','scroll','resize','blur','keydown'])window.addEventListener(name,hideTip,true)
