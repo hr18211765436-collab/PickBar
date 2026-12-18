@@ -1739,6 +1739,9 @@ pub(crate) fn build_vision_prompt(action: &str, target_lang: &str, followup: Opt
     }
     let lang_name = target_language_label(target_lang);
     match action {
+        "ocr_translate" if target_lang == "auto" => {
+            "请先识别图片中的文字，根据图片正文的主要语言决定翻译方向。中文为主时翻译成英文，即使包含英文品牌名或代码也要把中文译成英文；英文或其他语言为主时翻译成简体中文。只输出译文，保留段落、列表、专有名词和代码，不要复述原文或说明语言判断。".to_string()
+        }
         "ocr_extract" => {
             "请精准提取图片中的全部文字内容（OCR），严格保持原有段落、代码或公式结构与标点，只输出提取出的文字本身，不要附带说明或客套。".to_string()
         }
@@ -2437,6 +2440,17 @@ async fn stream_openai_vision(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn automatic_vision_translation_is_bidirectional_only_for_auto() {
+        let prompt = super::build_vision_prompt("ocr_translate", "auto", None);
+        assert!(prompt.contains("中文为主时翻译成英文"));
+        assert!(prompt.contains("翻译成简体中文"));
+        let explicit = super::build_vision_prompt("ocr_translate", "zh", None);
+        assert!(explicit.contains("中文（简体）"));
+        assert!(!explicit.contains("中文为主时"));
+        assert!(!super::build_vision_prompt("ocr_extract", "auto", None).contains("翻译成英文"));
+    }
+
     use super::*;
 
     #[test]

@@ -18,8 +18,8 @@ const Ocr=mark('M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M7 17l5-11 5 11 M9 13.
 const tools=[Square,Arrow,Line,Pencil,Type,Grid3X3,Numbered,Move]
 const names=['矩形','箭头','直线','画笔','文字','马赛克','编号','移动']
 const actions=[
- {id:'ocr_extract',label:'提取文字',Icon:Ocr},
- {id:'ocr_translate',label:'识图翻译',Icon:Languages},
+ {id:'ocr_extract',label:'OCR',Icon:Ocr},
+ {id:'ocr_translate',label:'翻译',Icon:Languages},
  {id:'ocr_explain',label:'解释',Icon:Lightbulb},
  {id:'ask',label:'添加到提问',Icon:MessageSquareText}
 ]

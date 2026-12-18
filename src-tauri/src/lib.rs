@@ -439,6 +439,19 @@ fn cancel_screen_capture(app: AppHandle, state: State<'_, AppState>) {
     });
 }
 
+// Only the vision model sees the source language. Preserve "auto" until it reads the image.
+fn vision_target(requested: Option<&str>, default: &str) -> String {
+    requested.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default).to_owned()
+}
+
+#[test]
+fn vision_target_preserves_auto_and_respects_overrides() {
+    assert_eq!(vision_target(None, "auto"), "auto");
+    assert_eq!(vision_target(Some("auto"), "zh"), "auto");
+    assert_eq!(vision_target(Some("en"), "auto"), "en");
+    assert_eq!(vision_target(None, "ja"), "ja");
+}
+
 #[tauri::command]
 fn submit_screen_capture(
     app: AppHandle,
@@ -476,11 +489,7 @@ fn submit_screen_capture(
     let cfg = state.config.lock().unwrap().clone();
     windows::apply_theme_to_all_windows(&app, &cfg.theme);
 
-    let target_lang = if cfg.default_target_lang == "auto" {
-        "zh".to_string()
-    } else {
-        cfg.default_target_lang.clone()
-    };
+    let target_lang = vision_target(None, &cfg.default_target_lang);
     let request_id = Uuid::new_v4().to_string();
 
     windows::position_near_cursor(&app, "result", anchor_x, anchor_y, 400.0, 540.0, false, true);
@@ -537,15 +546,7 @@ fn rerun_vision_action(
         .ok_or_else(|| "没有可用的截图缓存，请重新按快捷键截图".to_string())?;
 
     let cfg = state.config.lock().unwrap().clone();
-    let resolved_lang = target_lang
-        .filter(|s| !s.trim().is_empty() && s != "auto")
-        .unwrap_or_else(|| {
-            if cfg.default_target_lang == "auto" {
-                "zh".to_string()
-            } else {
-                cfg.default_target_lang.clone()
-            }
-        });
+    let resolved_lang = vision_target(target_lang.as_deref(), &cfg.default_target_lang);
     let request_id = Uuid::new_v4().to_string();
 
     let open_payload = ResultOpenPayload {
@@ -809,7 +810,11 @@ fn ask_question(app: AppHandle, state: State<'_, AppState>, request_id: String,
     }
     let mut cfg = state.config.lock().unwrap().clone();
     cfg.backend = backend;
-    let lang = resolve_target_language(&reference, target_lang.as_deref(), &cfg.default_target_lang);
+    let lang = if image.is_some() && action == "ocr_translate" {
+        vision_target(target_lang.as_deref(), &cfg.default_target_lang)
+    } else {
+        resolve_target_language(&reference, target_lang.as_deref(), &cfg.default_target_lang)
+    };
     let rt = state.doubao.clone();
     if let Some(data) = image {
         let img = decode_composite(data)?;

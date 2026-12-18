@@ -143,7 +143,7 @@ export function ResultView(){
   if((previous.current||config.current?.backend||'doubao')!==backend&&!confirm('即将把本次材料发送给切换后的服务商，继续吗？'))return false
   const id=crypto.randomUUID()
   const lang=language||(config.current?.defaultTargetLang&&config.current.defaultTargetLang!=='auto'
-    ?config.current.defaultTargetLang:!images.length&&sourceLang(texts.join(''))==='中文'?'en':'zh')
+    ?config.current.defaultTargetLang:action==='ocr_translate'?'auto':!images.length&&sourceLang(texts.join(''))==='中文'?'en':'zh')
   const turn:Turn={refs:materials,id,action,question:chat?draft:'',answer:'',lang,channel:''}
   const context=prior.map(t=>[
    ...t.refs.filter(r=>r.kind==='text').map(r=>r.value),
@@ -187,25 +187,26 @@ export function ResultView(){
    {t.question?<div className="ask-question">{t.question}</div>:<div className="task-title">
     {isTranslation&&<Languages size={15}/>}
     {labels[t.action]||'即问'}
-    {isTranslation&&<> · {t.action==='ocr_translate'?'自动检测':sourceLang(text)} →
+    {isTranslation&&<> · {t.action==='ocr_translate'?(t.lang==='auto'?'':'自动检测 →'):sourceLang(text)+' →'}
      <select title="切换目标语言" value={t.lang} disabled={streaming||!t.refs.length} onChange={e=>rerun(i,e.target.value)}>
-      {TARGET_LANGUAGES.filter(l=>l.code!=='auto').map(l=><option key={l.code} value={l.code}>{l.label}</option>)}
+      {TARGET_LANGUAGES.filter(l=>t.action==='ocr_translate'||l.code!=='auto').map(l=><option key={l.code} value={l.code}>{l.label}</option>)}
      </select></>}
    </div>}
-   {!t.answer&&t.id!==active&&errorInfo?.id!==t.id&&<button className="icon-btn" title="重新生成" disabled={streaming} onClick={()=>rerun(i)}><RotateCcw size={15}/></button>}
    {t.answer&&<SimpleMarkdown content={t.answer}/>}
    {t.id===active?(t.answer?<span className="streaming-dot"/>:<div className="loading-state"><Loader2 size={15} className="spin"/>{status||'正在思考…'}</div>):
-    t.answer&&<div className="answer-tools">
-     <button className="icon-btn" title="复制" onClick={async()=>{await invoke('copy_text',{text:t.answer.trim()});setCopied(t.id);setTimeout(()=>setCopied(''),1200)}}>
-      {copied===t.id?<Check size={15}/>:<Copy size={15}/>}</button>
+    <div className="answer-tools">
+     {t.answer&&<button className="icon-btn" title="复制" onClick={async()=>{await invoke('copy_text',{text:t.answer.trim()});setCopied(t.id);setTimeout(()=>setCopied(''),1200)}}>
+      {copied===t.id?<Check size={15}/>:<Copy size={15}/>}</button>}
      <button className="icon-btn" title="重新生成" disabled={streaming} onClick={()=>rerun(i)}><RotateCcw size={15}/></button>
-     <button className="icon-btn" title={speaking===t.id?'停止朗读':'朗读'} onClick={()=>speak(t.id,t.answer)}>
-      {speaking===t.id?<VolumeX size={16}/>:<Volume2 size={16}/>}</button>
-     {session?.editable&&<button className="icon-btn" title="原位替换" onClick={()=>void invoke('replace_selection_text',{text:t.answer.trim()})}><Replace size={15}/></button>}
-     <button className="icon-btn delete-answer" title="删除回复" aria-label="删除回复" disabled={streaming} onClick={()=>{
-      if(speaking===t.id){stopSpeaking();setSpeaking('')}
+     {t.answer&&<button className="icon-btn" title={speaking===t.id?'停止朗读':'朗读'} onClick={()=>speak(t.id,t.answer)}>
+      {speaking===t.id?<VolumeX size={16}/>:<Volume2 size={16}/>}</button>}
+     {t.answer&&session?.editable&&<button className="icon-btn" title="原位替换" onClick={()=>void invoke('replace_selection_text',{text:t.answer.trim()})}><Replace size={15}/></button>}
+     <button className="icon-btn delete-answer" title="删除本轮问答" aria-label="删除本轮问答" disabled={streaming} onClick={()=>{
+      if(speaking===t.id||speaking.startsWith(t.id+'-')){stopSpeaking();setSpeaking('')}
       setMore('')
-      setTurns(old=>old.map(v=>v.id===t.id?{...v,answer:'',channel:''}:v))
+      if(errorInfo?.id===t.id)setErrorInfo(null)
+      if(expanded.startsWith(t.id+'-'))setExpanded('')
+      setTurns(old=>old.filter(v=>v.id!==t.id))
      }}><Trash2 size={15}/></button>
      <button className="icon-btn" title="更多"  aria-expanded={more===t.id} onClick={()=>setMore(more===t.id?'':t.id)}><MoreHorizontal size={17}/></button>
      {more===t.id&&<span className="channel-detail">{channels[t.channel]||t.channel||'渠道未提供'}</span>}

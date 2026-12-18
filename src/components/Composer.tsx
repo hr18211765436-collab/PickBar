@@ -7,7 +7,7 @@ import {Annotation} from './Annotation'
 export type AskRef={kind:'text'|'image';value:string}
 const tasks=ALL_ACTIONS.filter(a=>!['ask','speak','copy'].includes(a.id))
 export const textTasks=Object.fromEntries(tasks.map(a=>[a.id,a.label]))
-export const imageTasks={ocr_extract:'提取文字',ocr_translate:'识图翻译',ocr_explain:'解释图片'}
+export const imageTasks={ocr_extract:'OCR',ocr_translate:'翻译',ocr_explain:'解释'}
 type Props={
  refs:AskRef[]
  setRefs:React.Dispatch<React.SetStateAction<AskRef[]>>
@@ -52,7 +52,7 @@ export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming
  const [preview,setPreview]=useState('')
  const [chosen,setChosen]=useState('')
  const hasImage=refs.some(r=>r.kind==='image')
- const modes=[{id:'ask',label:'提问'},...(hasImage?
+ const modes=[{id:'ask',label:'对话'},...(hasImage?
   Object.entries(imageTasks).filter(([id])=>id==='ocr_extract'||enabled.includes(id.slice(4))).map(([id,label])=>({id,label})):
   tasks.filter(a=>enabled.includes(a.id)))]
  const mode=modes.find(m=>m.id===(chosen||(lookup?'translate':'ask')))||modes[0]
