@@ -107,7 +107,6 @@ impl Default for AppConfig {
                 "translate".to_string(),
                 "explain".to_string(),
                 "ask".to_string(),
-                "append".to_string(),
                 "summarize".to_string(),
                 "search".to_string(),
                 "polish".to_string(),
@@ -227,6 +226,13 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
     {
         cfg.enabled_actions = AppConfig::default().enabled_actions;
     }
+    // Keep a user's preference for either legacy entry, without duplicate toolbar slots.
+    let mut seen_ask = false;
+    cfg.enabled_actions.retain_mut(|item| {
+        if item != "ask" && item != "append" { return true; }
+        *item = "ask".into();
+        !std::mem::replace(&mut seen_ask, true)
+    });
     cfg
 }
 

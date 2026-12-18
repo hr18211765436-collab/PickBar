@@ -313,10 +313,10 @@ fn trigger_toolbar_action(
         return Ok("copied".to_string());
     }
 
-    if req.action == "append" {
-        let _ = app.emit_to("result", "ask:append", req.text);
-        if let Some(w) = app.get_webview_window("result") { let _ = w.show(); let _ = w.set_focus(); }
-        return Ok("appended".into());
+    if req.action == "ask" {
+        let anchor = state.last_selection.lock().unwrap().as_ref()
+            .map(|s| (s.x, s.y)).unwrap_or((640, 360));
+        return add_to_question(&app, "text", req.text, anchor);
     }
     let cfg = state.config.lock().unwrap().clone();
     windows::apply_theme_to_all_windows(&app, &cfg.theme);
@@ -360,11 +360,6 @@ fn trigger_toolbar_action(
         image_data_url: None,
     };
     let _ = app.emit_to("result", "result:open", open_payload);
-    if req.action == "ask" {
-        if let Some(win) = app.get_webview_window("result") { let _ = win.set_focus(); }
-        return Ok(request_id);
-    }
-
     let app_clone = app.clone();
     let rt_clone = state.doubao.clone();
     let req_id_clone = request_id.clone();
@@ -465,10 +460,8 @@ fn submit_screen_capture(
         }
     });
 
-    if action == "append" {
-        let _ = app.emit_to("result", "ask:image", cropped.data_url);
-        if let Some(w) = app.get_webview_window("result") { let _ = w.show(); let _ = w.set_focus(); }
-        return Ok("appended".into());
+    if action == "ask" {
+        return add_to_question(&app, "image", cropped.data_url, (anchor_x, anchor_y));
     }
 
     *state.doubao.last_vision.lock().unwrap() = Some(CachedVisionImage {
@@ -503,7 +496,6 @@ fn submit_screen_capture(
         image_data_url: Some(cropped.data_url),
     };
     let _ = app.emit_to("result", "result:open", open_payload);
-    if action == "ask" { return Ok(request_id); }
 
 
     let app_clone = app.clone();
@@ -781,6 +773,18 @@ fn get_latest_selection(state: State<'_, AppState>) -> Option<SelectionPayload> 
 // ---------------------------------------------------------------------------
 // Helper routines
 // ---------------------------------------------------------------------------
+
+fn add_to_question(app: &AppHandle, kind: &str, value: String, anchor: (i32,i32)) -> Result<String,String> {
+    let win = app.get_webview_window("result").ok_or("提问窗口不可用")?;
+    if !win.is_visible().unwrap_or(false) {
+        windows::position_near_cursor(app, "result", anchor.0, anchor.1, 400.0, 510.0, false, true);
+    } else {
+        let _ = win.set_focus();
+    }
+    app.emit_to("result", "ask:add", serde_json::json!({"kind":kind,"value":value}))
+        .map_err(|e|e.to_string())?;
+    Ok("added".into())
+}
 
 fn open_ask(app: &AppHandle) {
     windows::hide_toolbar(app);

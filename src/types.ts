@@ -111,8 +111,7 @@ export interface ActionMeta {
 export const ALL_ACTIONS: ActionMeta[] = [
   { id: 'translate', label: '翻译', shortLabel: '翻译' },
   { id: 'explain', label: '解释', shortLabel: '解释' },
-  { id: 'ask', label: '引用提问', shortLabel: '提问' },
-  { id: 'append', label: '追加到当前提问', shortLabel: '追加' },
+  { id: 'ask', label: '添加到提问', shortLabel: '提问' },
   { id: 'summarize', label: '总结', shortLabel: '总结' },
   { id: 'search', label: '搜索', shortLabel: '搜索' },
   { id: 'polish', label: '润色', shortLabel: '润色' },

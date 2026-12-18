@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { MessageSquareText, Plus, AlignLeft, Copy, Languages, Lightbulb, Search, Sparkles, Volume2, X } from 'lucide-react'
+import { MessageSquareText, AlignLeft, Copy, Languages, Lightbulb, Search, Sparkles, Volume2, X } from 'lucide-react'
 import { speakText, stopSpeaking } from '../lib/speech'
 import { ALL_ACTIONS, AppConfig, SelectionPayload, applyResolvedTheme } from '../types'
 
 const ACTION_ICON: Record<string, JSX.Element> = {
   ask: <MessageSquareText size={16} />,
-  append: <Plus size={16} />,
   translate: <Languages size={14} />,
   explain: <Lightbulb size={14} />,
   summarize: <AlignLeft size={14} />,

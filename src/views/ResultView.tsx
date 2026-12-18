@@ -23,7 +23,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react'
-import { Composer, Turn } from '../components/Composer'
+import { Composer, Turn, AskRef } from '../components/Composer'
 import { SimpleMarkdown } from '../lib/markdown'
 import { speakText, stopSpeaking } from '../lib/speech'
 import {
@@ -73,6 +73,7 @@ export function ResultView() {
   const [sourceExpanded, setSourceExpanded] = useState(false)
   const [thumbExpanded, setThumbExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [refs,setRefs]=useState<AskRef[]>([])
   const [turns,setTurns]=useState<Turn[]>([])
   const [question,setQuestion]=useState('')
 
@@ -83,6 +84,19 @@ export function ResultView() {
   const activeReqRef = useRef<string>('')
   const bodyRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(()=>{
+    const unlisten=listen<AskRef>('ask:add',({payload})=>{
+      setHistoryOpen(false)
+      setRefs(current=>[...current,payload])
+      const empty:ResultOpenPayload={
+        requestId:crypto.randomUUID(),action:'ask',mode:'text',text:'',
+        targetLang:'zh',editable:false,isWord:false
+      }
+      setSession(old=>!old||(old.mode==='input'&&!old.text)?empty:old)
+    })
+    return ()=>{void unlisten.then(f=>f())}
+  },[])
 
   const refreshHistory = async () => {
     const items = await invoke<HistoryItem[]>('list_history', { limit: 30 })
@@ -99,7 +113,7 @@ export function ResultView() {
       stopSpeaking()
       setSpeakingTarget(null)
       setSpeakingLoading(null)
-      setSession(ev.payload)
+      setRefs([]);setSession(ev.payload)
       setHistoryOpen(false)
       setContent('')
       setStatusHint('')
@@ -119,7 +133,7 @@ export function ResultView() {
     })
 
     const unReset = listen('ask:reset', () => {
-      activeReqRef.current='';setSession(null);setTurns([]);setQuestion('')
+      activeReqRef.current='';setRefs([]);setSession(null);setTurns([]);setQuestion('')
       setStreaming(false);setContent('');setPinned(false);setHistoryOpen(false);setErrorInfo(null)
     })
     const unStream = listen<StreamEventPayload>('ai:stream', (ev) => {
@@ -288,7 +302,7 @@ export function ResultView() {
     setStreaming(false)
     setErrorInfo(null)
     setChannel('history')
-    setTurns([]);setQuestion('')
+    setRefs([]);setTurns([]);setQuestion('')
     setSession({
       requestId: `hist_${item.id}`,
       mode: 'text',
@@ -601,7 +615,7 @@ export function ResultView() {
 
         {/* Footer with quick follow-up + channel badge + Doubao neural TTS + copy / replace */}
         <div className="result-footer">
-          {(!isInput||!!content||!!question||turns.length>0) && <Composer session={session} content={content} question={question}
+          {(!isInput||!!content||!!question||turns.length>0) && <Composer refs={refs} setRefs={setRefs} session={session} content={content} question={question}
             streaming={streaming} turns={turns}
             onSend={(id,q)=>{
               if(content||question)setTurns(old=>[...old,{question,answer:content}])

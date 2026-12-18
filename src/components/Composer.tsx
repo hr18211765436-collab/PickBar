@@ -5,9 +5,12 @@ import {ArrowUp,Plus,X,ScanLine,ImagePlus,Square,TextCursorInput} from 'lucide-r
 import {AppConfig,BackendKind,ResultOpenPayload} from '../types'
 import {Annotation} from './Annotation'
 
-type Ref={kind:'text'|'image';value:string}
+export type AskRef={kind:'text'|'image';value:string}
 export type Turn={question:string;answer:string}
 type Props={
+ refs:AskRef[]
+ setRefs:React.Dispatch<React.SetStateAction<AskRef[]>>
+
  session:ResultOpenPayload|null
  question:string
  content:string
@@ -39,8 +42,7 @@ async function combine(images:string[]){
  for(const im of all){ctx.drawImage(im,0,y);y+=im.height+8}
  return c.toDataURL()
 }
-export function Composer({session,content,question:priorQuestion,turns,streaming,onSend,onFail,onStop}:Props){
- const [refs,setRefs]=useState<Ref[]>([])
+export function Composer({refs,setRefs,session,content,question:priorQuestion,turns,streaming,onSend,onFail,onStop}:Props){
  const [draft,setDraft]=useState('')
  const [menu,setMenu]=useState(false)
  const [busy,setBusy]=useState(false)
@@ -55,20 +57,20 @@ export function Composer({session,content,question:priorQuestion,turns,streaming
  useEffect(()=>{
   const configure=(cfg:AppConfig)=>{configured.current=cfg.backend;setBackend(cfg.backend);setModel(cfg.openai.model||'自定义 API')}
   void invoke<AppConfig>('get_config').then(configure)
-  const add=(kind:Ref['kind'],value:string)=>{setRefs(old=>[...old,{kind,value}]);setMenu(false);input.current?.focus()}
   const listeners=[
    listen('ask:reset',()=>{setDraft('');setRefs([]);setEditing(undefined);setMenu(false);generation.current++}),
    listen<AppConfig>('config:changed',e=>configure(e.payload)),
-   listen<string>('ask:image',e=>add('image',e.payload)),
-   listen<string>('ask:append',e=>add('text',e.payload)),
   ]
   return ()=>listeners.forEach(l=>void l.then(f=>f()))
  },[])
  useEffect(()=>{
   generation.current++
-  setDraft('');setRefs([]);setMenu(false);setEditing(undefined);previous.current=undefined;setBackend(configured.current)
+  setDraft('');setMenu(false);setEditing(undefined);previous.current=undefined;setBackend(configured.current)
   if(session?.action==='ask')input.current?.focus()
  },[session?.requestId])
+ useEffect(()=>{
+  if(refs.length){setMenu(false);input.current?.focus()}
+ },[refs.length])
  async function addImage(blob:Blob){
   const epoch=generation.current
   try{
@@ -137,7 +139,7 @@ export function Composer({session,content,question:priorQuestion,turns,streaming
   </div>
   <input hidden ref={file} type="file" multiple accept="image/*" onChange={e=>{Array.from(e.target.files||[]).forEach(f=>void addImage(f));e.target.value=''}}/>
   {menu&&<div className="ask-menu">
-   <button onClick={()=>{setMenu(false);void invoke('start_screen_capture',{hideSettings:false}).catch(e=>onFail(String(e)))}}><ScanLine size={16}/>截图后点 ＋ 追加</button>
+   <button onClick={()=>{setMenu(false);void invoke('start_screen_capture',{hideSettings:false}).catch(e=>onFail(String(e)))}}><ScanLine size={16}/>截图后点气泡添加</button>
    <button onClick={()=>{setMenu(false);file.current?.click()}}><ImagePlus size={16}/>添加图片</button>
    <button onClick={()=>{setMenu(false);if(draft.trim()){setRefs(old=>[...old,{kind:'text',value:draft}]);setDraft('')}input.current?.focus()}}><TextCursorInput size={16}/>将输入内容转为引用</button>
   </div>}

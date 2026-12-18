@@ -1482,3 +1482,7 @@ body.view-capture #root {
 .ask-edit{position:fixed;inset:0;z-index:25;background:#16171b}
 .ask-edit canvas{cursor:crosshair}
 @media(max-width:470px){.ask-row button{width:23px}.ask-row i{margin:0}.ask-row{padding:3px;gap:0}.ask-row svg{width:14px}}
+
+.ask-tools .ask-row:not(.palette) button{line-height:0;align-items:center;justify-content:center}
+.ask-tools .ask-row:not(.palette) svg{display:block;width:17px;height:17px;flex:none}
+@media(max-width:470px){.ask-tools .ask-row:not(.palette) svg{width:15px;height:15px}}
