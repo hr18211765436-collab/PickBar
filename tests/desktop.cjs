@@ -23,6 +23,7 @@ await p.evaluateOnNewDocument(()=>{
   if(cmd==='update_config')return window.cfg=a.next
   if(cmd==='list_history')return []
   if(cmd==='model_request')return a.model?null:[{id:'demo-vl',vision:true},{id:'test2',stream:false}]
+  if(cmd==='inspect_capture'&&sessionStorage.controls)return [{x:108,y:116,w:100,h:52,control:true}]
   if(cmd==='inspect_capture'&&sessionStorage.slow)return new Promise(resolve=>{window.answerLater=()=>resolve([{x:140,y:140,w:350,h:250}])})
   if(cmd==='get_config')return window.cfg={backend:'doubao',openai:{model:'test',apiKey:'',baseUrl:'https://example.invalid/v1'},enabledActions:['ask','translate'],
    enabled:true,excludedApps:['app.exe'],shortcut:'Alt+D',askShortcut:'Alt+A',theme:'light',defaultTargetLang:'auto',doubaoTransport:'auto',
@@ -30,6 +31,32 @@ await p.evaluateOnNewDocument(()=>{
   if(cmd==='get_capture_session'){
    const c=document.createElement('canvas');c.width=innerWidth;c.height=innerHeight
    c.getContext('2d').fillRect(0,0,c.width,c.height)
+   if(sessionStorage.rendered){
+    const rect={x:0,y:0,w:c.width,h:c.height}
+    return {originX:0,originY:0,width:c.width,height:c.height,previewUrl:sessionStorage.rendered,
+     scene:{screens:[rect],cursor:[125,340],windows:[{rect,children:[]}]}}
+   }
+   if(sessionStorage.panels){
+    const g=c.getContext('2d')
+    g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height)
+    g.fillStyle='#f6f7f8';g.fillRect(0,0,224,768)
+    g.fillStyle='#f1f2f3';g.fillRect(224,0,800,54)
+    g.fillStyle='#f7f7f7';g.beginPath();g.roundRect(270,116,324,95,14);g.fill()
+    g.fillStyle='#3566ad';g.beginPath();g.roundRect(848,676,82,32,8);g.fill()
+    g.font='14px sans-serif'
+    g.fillStyle='#fff';g.fillText('发送',875,696)
+    g.fillStyle='#272727';g.fillText('A short message with some text',288,150)
+    g.fillText('第二行内容',288,176);g.fillText('侧边栏',30,110)
+    for(let n=0;n<4;n++)g.fillText('A plain text paragraph without a box',300,540+n*22)
+    g.fillStyle='#e6e7e8';g.fillRect(270,275,622,1);g.fillRect(270,470,622,1)
+    g.fillRect(270,275,1,196);g.fillRect(891,275,1,196)
+    const grad=g.createLinearGradient(310,326,540,435)
+    grad.addColorStop(0,'#2953a6');grad.addColorStop(1,'#edcf92')
+    g.fillStyle=grad;g.fillRect(310,326,230,109)
+    const rect={x:0,y:0,w:c.width,h:c.height}
+    return {originX:0,originY:0,width:c.width,height:c.height,previewUrl:c.toDataURL(),
+     scene:{screens:[rect],cursor:[72,240],windows:[{rect,children:[]}]}}
+   }
    if(sessionStorage.smart){
     c.width=innerWidth*2;c.height=innerHeight*2
     const g=c.getContext('2d');g.fillStyle='#ddd';g.fillRect(0,0,c.width,c.height)
@@ -189,6 +216,56 @@ assert(!await p.$('.capture-size-badge'))
 await p.mouse.click(210,190,{count:2,delay:50})
 assert(!await ev("calls.some(c=>['submit_screen_capture','inspect_capture'].includes(c.cmd))"))
 await ev('delete sessionStorage.smart;delete sessionStorage.options')
+await ev("sessionStorage.panels='1'")
+await smart()
+const panel=async(x,y,w,h)=>{
+ await p.mouse.move(x,y)
+ try{
+  await p.waitForFunction((w,h)=>{
+   const r=document.querySelector('.capture-marquee')?.getBoundingClientRect()
+   return r&&Math.abs(r.width-w)<=3&&Math.abs(r.height-h)<=3
+  },{timeout:2200},w,h)
+ }catch(e){throw new Error('Expected '+w+'x'+h+' at '+x+','+y+' got '+await ev("document.querySelector('.capture-size-badge')?.innerText"))}
+}
+await panel(72,240,224,768)
+await panel(610,29,800,54)
+await panel(660,520,800,714)
+await panel(380,150,324,95)
+await panel(885,693,82,32)
+await p.mouse.move(421,565)
+await p.waitForFunction(()=>{const r=document.querySelector('.capture-marquee').getBoundingClientRect();return r.width>180&&r.width<330&&r.height>72&&r.height<100},{timeout:2000})
+await panel(765,395,622,196)
+await panel(391,380,230,109)
+await p.mouse.wheel({deltaY:-100})
+await panel(391,380,622,196)
+await p.keyboard.press('w')
+await expectSize('1024 × 768')
+await ev("sessionStorage.controls='1';sessionStorage.options=JSON.stringify({content:false})")
+await smart()
+await p.mouse.move(144,148,{steps:18})
+await expectSize('100 × 52')
+await p.mouse.move(800,505,{steps:20})
+assert(await ev("calls.filter(c=>c.cmd==='inspect_capture').length>2"))
+await ev("delete sessionStorage.controls;delete sessionStorage.options;delete sessionStorage.panels")
+// Feed actual rendered UI pixels to the detector without DOM or UIA rectangles.
+await view('settings',940,690)
+await p.waitForSelector('.model-heading button')
+const samples=await ev("['.sc-layout nav','.model-list','.model-heading button'].map(sel=>document.querySelector(sel).getBoundingClientRect().toJSON())")
+const shot=await p.screenshot({encoding:'base64'})
+await p.evaluate(src=>{sessionStorage.rendered='data:image/png;base64,'+src},shot)
+await view('capture',940,690)
+await p.waitForSelector('.capture-marquee')
+for(const [i,s] of samples.entries()){
+ const x=s.x+s.width/2,y=s.y+s.height*(i===1?.75:.5)
+ if(i===1){
+  await panel(x,y,s.width,s.height/2)
+  await p.mouse.wheel({deltaY:-100})
+ }
+ await panel(x,y,s.width,s.height)
+}
+await ev('delete sessionStorage.rendered')
+console.log('PASS: rendered AskNow settings sidebar, model card and add button from pixels alone')
+console.log('PASS: visual-only sidebar, header, content, rounded chat bubble, button, thin card, nested image and parent')
 console.log('PASS: smart selection, zoom, layers, physical pixels, crop history, marks, movable controls and double click')
 await view('result',400,530)
 await p.waitForSelector('.ask-composer')

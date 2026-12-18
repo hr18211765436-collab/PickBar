@@ -2,7 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {Annotation,Surface} from '../components/Annotation'
 import {applyResolvedTheme,AppConfig,ScreenCaptureSession} from '../types'
-import {Box,Point,Drag,adjust,candidates,clamp,clip,defaults,edgeProbe,handles,inside,move,same,snapPoint} from '../lib/capture'
+import {Grid,Region,indexFrame,panelsAt} from '../lib/panels'
+import {Box,Point,Drag,adjust,candidates,clamp,clip,defaults,handles,inside,move,same,snapPoint} from '../lib/capture'
 import '../styles/capture.css'
 
 type Gesture=Drag&{id:number;started:boolean;last?:Box;origin?:Point}
@@ -50,8 +51,10 @@ export function CaptureView(){
   let current:Box|undefined,preview:Box|undefined,gesture:Gesture|undefined
   let lastClick:Point|undefined,clickTime=0
   let alt=false,pan=false,manual=false,dead=false,loading=false
-  let extra:Box[]=[],deep:Box[]=[],index=-1,timer=0,frame=0,anchor=pointer
-  let probe:ReturnType<typeof edgeProbe>|undefined
+  let extra:Region[]=[],deep:Region[]=[],index=-1,timer=0,frame=0,anchor=pointer
+  let grid:Grid|undefined,stopIndex:(()=>void)|undefined
+  let inspected:Point|undefined,inspectedIndex=-1
+  const cache=new Map<number,Region[]>()
   const px=()=>desktop.w/innerWidth
   const point=(e:MouseEvent)=>({x:clamp(Math.round(e.clientX*px()),0,desktop.w-1),y:clamp(Math.round(e.clientY*desktop.h/innerHeight),0,desktop.h-1)})
   const levels=()=>candidates(data,desktop,pointer,[...deep,...extra],px())
@@ -70,36 +73,47 @@ export function CaptureView(){
    if(preview&&inside(preview,pointer,3*px())&&!inside(preview,pointer,-3*px()))return
    preview=best;display(best)
   }
+  function schedule(){
+   if(!settings.deep||timer||loading||index<0||current||dead||manual||alt||gesture)return
+   if(inspectedIndex===index&&inspected&&Math.hypot(pointer.x-inspected.x,pointer.y-inspected.y)<4*px())return
+   // Throttle rather than debounce. Continuous movement must not starve UIA.
+   timer=window.setTimeout(enrich,16)
+  }
   function enrich(){
-   if(dead||gesture||current||manual||alt||!settings.auto)return
-   if(settings.content){
-    try{
-     probe??=edgeProbe(image.current!)
-     extra=probe(pointer)
-    }catch{extra=[]}
-    refresh()
-   }
-   if(!settings.deep||index<0||loading)return
+   timer=0
+   if(dead||gesture||current||manual||alt||!settings.auto||index<0||loading)return
    const at=pointer,root=index
+   inspected=at;inspectedIndex=root
    loading=true
-   void invoke<Box[]>('inspect_capture',{session:token,index:root,...at}).then(rows=>{
-    if(dead||current||gesture||root!==index||!Array.isArray(rows))return
-    deep=rows.filter(r=>inside(r,pointer))
+   void invoke<Region[]>('inspect_capture',{session:token,index:root,...at}).then(rows=>{
+    if(dead||!Array.isArray(rows))return
+    const saved=cache.get(root)||[]
+    const latest=rows.filter(r=>r.w>0&&r.h>0)
+    cache.set(root,[...latest,...saved.filter(v=>!latest.some(r=>same(r,v)))].slice(0,256))
+    if(root!==index||current||gesture)return
+    deep=cache.get(root)!.filter(r=>inside(r,pointer))
     refresh()
-   }).catch(()=>{}).finally(()=>{
-    loading=false
-    if(!dead&&at!==pointer&&!current&&!gesture){clearTimeout(timer);timer=window.setTimeout(enrich,50)}
-   })
+   }).catch(()=>{}).finally(()=>{loading=false;schedule()})
   }
   function hover(){
    frame=0
    if(current||gesture||dead||!settings.auto||alt)return
    if(manual&&Math.hypot(pointer.x-anchor.x,pointer.y-anchor.y)<=5*px())return
    manual=false
-   const next=data.windows.findIndex(w=>inside(w.rect,pointer))
-   if(next!==index){deep=[];extra=[];index=next}
+   index=data.windows.findIndex(w=>inside(w.rect,pointer))
+   deep=(cache.get(index)||[]).filter(r=>inside(r,pointer))
+   const root=data.windows[index]?.rect
+   extra=grid?panelsAt(grid,pointer,root?clip(root,desktop):monitor()):[]
    refresh()
-   clearTimeout(timer);timer=window.setTimeout(enrich,28)
+   schedule()
+  }
+  if(settings.auto&&settings.content){
+   try{
+    stopIndex=indexFrame(image.current!,result=>{
+     grid=result
+     if(!dead&&!manual&&!current&&!gesture)hover()
+    })
+   }catch{ /* Native selection and manual drag remain available. */ }
   }
   function cycle(dir:number){
    if(!settings.auto||alt||gesture||surface.current&&(!surface.current.idle||surface.current.editor.hasMarks()))return
@@ -137,7 +151,7 @@ export function CaptureView(){
    const edge=el.dataset.edge
    const over=current&&inside(current,pointer)
    if(over&&!edge&&!pan&&!surface.current?.idle)return
-   if(!current&&(!preview||!inside(preview,pointer)))hover()
+   if(!current&&!manual)hover()
    const kind=edge||(over||pan&&current?'move':'new')
    const origin=kind==='new'&&settings.snap&&!e.altKey?snapPoint(pointer,nearby(pointer),5*px()):pointer
    gesture={from:pointer,origin,kind,old:current,id:e.pointerId,started:false}
@@ -238,7 +252,7 @@ export function CaptureView(){
   window.addEventListener('blur',blur)
   if(data.cursor)hover()
   return ()=>{
-   dead=true;clearTimeout(timer);cancelAnimationFrame(frame)
+   dead=true;stopIndex?.();clearTimeout(timer);cancelAnimationFrame(frame)
    node.removeEventListener('pointerdown',down,true)
    node.removeEventListener('pointermove',drag)
    node.removeEventListener('pointerup',up)

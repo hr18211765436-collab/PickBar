@@ -80,6 +80,13 @@ pub fn remember_crop(state: State<'_, AppState>, rect: Rect, session: String) {
     }
 }
 
+#[derive(Serialize)]
+pub struct Element {
+    #[serde(flatten)]
+    rect: Rect,
+    control: bool,
+}
+
 #[tauri::command]
 pub async fn inspect_capture(
     app: AppHandle,
@@ -87,7 +94,7 @@ pub async fn inspect_capture(
     index: usize,
     x: i32,
     y: i32,
-) -> Vec<Rect> {
+) -> Vec<Element> {
     #[cfg(windows)]
     {
         use tauri::Manager;
@@ -113,6 +120,7 @@ pub async fn inspect_capture(
 }
 
 #[cfg(windows)]
+#[allow(non_upper_case_globals)]
 mod native {
     use super::*;
     use windows::{
@@ -257,7 +265,7 @@ mod native {
         }
     }
     // One bounded traversal of the underlying window, never ElementFromPoint on the overlay.
-    pub fn inspect(handle: isize, pid: u32, x: i32, y: i32, ox: i32, oy: i32) -> Vec<Rect> {
+    pub fn inspect(handle: isize, pid: u32, x: i32, y: i32, ox: i32, oy: i32) -> Vec<Element> {
         let mut out = vec![];
         unsafe {
             let mut now = 0;
@@ -275,28 +283,77 @@ mod native {
                     let _ = v.SetTransactionTimeout(120);
                     let _ = v.SetConnectionTimeout(120);
                 }
-                let walker = api.ControlViewWalker()?;
-                let mut node = api.ElementFromHandle(HWND(handle as _))?;
+                // Ask for geometry and roles in one provider round-trip per level.
+                // A raw-view query also reaches unlabelled browser/Electron containers.
+                let cache = api.CreateCacheRequest()?;
+                cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
+                cache.AddProperty(UIA_ControlTypePropertyId)?;
+                let all = api.CreateTrueCondition()?;
+                let root = api.ElementFromHandle(HWND(handle as _))?;
+                let mut stack = vec![(root, 0, 0)];
                 let start = std::time::Instant::now();
-                for _ in 0..18 {
-                    let mut item = walker.GetFirstChildElement(&node)?;
-                    loop {
-                        if start.elapsed().as_millis() > 180 {
-                            return Ok(());
-                        }
-                        if let Ok(raw) = item.CurrentBoundingRectangle() {
-                            let r = local(raw, ox, oy);
-                            if r.x <= x
-                                && r.y <= y
-                                && r.x.saturating_add(r.w) > x
-                                && r.y.saturating_add(r.h) > y
-                            {
-                                out.push(r);
-                                node = item;
-                                break;
+                let mut budget = 48;
+                while let Some((node, depth, empty)) = stack.pop() {
+                    if budget == 0 || start.elapsed().as_millis() > 250 || out.len() >= 512 {
+                        break;
+                    }
+                    if depth >= 32 {
+                        continue;
+                    }
+                    budget -= 1;
+                    let Ok(items) = node.FindAllBuildCache(TreeScope_Children, &all, &cache) else {
+                        continue;
+                    };
+                    let mut branches = Vec::new();
+                    for i in 0..items.Length().unwrap_or_default().min(1024) {
+                        let Ok(item) = items.GetElement(i) else {
+                            continue;
+                        };
+                        let r = local(item.CachedBoundingRectangle().unwrap_or_default(), ox, oy);
+                        // Some UI frameworks publish grouping nodes with no bounds.
+                        if r.w <= 0 || r.h <= 0 {
+                            if empty < 2 && branches.len() < 6 {
+                                branches.push((i64::MAX, item, empty + 1))
                             }
+                            continue;
                         }
-                        item = walker.GetNextSiblingElement(&item)?;
+                        if x < r.x
+                            || y < r.y
+                            || x >= r.x.saturating_add(r.w)
+                            || y >= r.y.saturating_add(r.h)
+                        {
+                            continue;
+                        }
+                        let role = item.CachedControlType().ok();
+                        let control = matches!(
+                            role,
+                            Some(
+                                UIA_ButtonControlTypeId
+                                    | UIA_EditControlTypeId
+                                    | UIA_ImageControlTypeId
+                                    | UIA_ListItemControlTypeId
+                                    | UIA_MenuItemControlTypeId
+                                    | UIA_TabItemControlTypeId
+                                    | UIA_TreeItemControlTypeId
+                                    | UIA_DataItemControlTypeId
+                                    | UIA_ComboBoxControlTypeId
+                                    | UIA_CheckBoxControlTypeId
+                                    | UIA_HyperlinkControlTypeId
+                            )
+                        );
+                        let area = r.w as i64 * r.h as i64;
+                        if !out
+                            .iter()
+                            .any(|v: &Element| v.rect == r && v.control == control)
+                        {
+                            out.push(Element { rect: r, control });
+                        }
+                        branches.push((area, item, 0));
+                    }
+                    // Explore overlapping siblings too, narrowest first.
+                    branches.sort_by_key(|v| v.0);
+                    for (_, child, skipped) in branches.into_iter().take(10).rev() {
+                        stack.push((child, depth + 1, skipped));
                     }
                 }
                 Ok(())

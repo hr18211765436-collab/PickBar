@@ -1,3 +1,4 @@
+import type {Region} from './panels'
 export type Point={x:number;y:number}
 export type Box=Point&{w:number;h:number}
 export type Scene={screens:Box[];windows:{rect:Box;children:Box[];owner?:Box}[];cursor?:[number,number];previous?:Box}
@@ -12,50 +13,29 @@ export function clip(a:Box,b:Box){
  const x=Math.max(a.x,b.x),y=Math.max(a.y,b.y)
  return {x,y,w:Math.min(a.x+a.w,b.x+b.w)-x,h:Math.min(a.y+a.h,b.y+b.h)-y}
 }
-export function candidates(scene:Scene,desktop:Box,p:Point,extra:Box[],k:number){
+export function candidates(scene:Scene,desktop:Box,p:Point,extra:Region[],k:number){
  const screen=scene.screens.find(s=>inside(s,p))||desktop
  const index=scene.windows.findIndex(v=>inside(v.rect,p))
  const root=scene.windows[index]
  const win=root?clip(root.rect,desktop):screen
- const parts=[...(root?.children||[]),...extra].filter(r=>inside(r,p)).map(r=>clip(r,win))
+ const parts:Region[]=[...(root?.children||[]),...extra]
+ const visible=parts.filter(r=>inside(r,p)).map(r=>({...r,...clip(r,win)}))
  const levels:Box[]=[]
  const parents=root?.owner?[clip(root.owner,desktop)]:[]
- for(const r of [...parts,win,...parents,screen,desktop].sort((a,b)=>area(a)-area(b))){
-  if(r.w>=6&&r.h>=6&&!levels.some(b=>same(b,r,2)))levels.push(r)
+ // Use native coordinates for ties. Small text fragments stay available via
+ // the wheel, but should not displace a button, input, image or full panel.
+ let best:Box|undefined
+ const sorted=visible.sort((a,b)=>area(a)-area(b))
+ for(const r of sorted){
+  const element=(r.control||r.panel)&&r.w>=22*k&&r.h>=16*k
+  const region=r.w>=64*k&&r.h>=28*k&&area(r)>=2600*k*k
+  if(element||region){best=r;break}
  }
- const best=levels.find(r=>r.w>=100*k&&r.h>=48*k&&area(r)>=9000*k*k&&area(r)<=area(win)&&inside(r,p))||win
- return {screen,index,win,levels,best}
-}
-// Probe broad, continuous colour transitions on a reduced copy of the frozen frame.
-// Ignore isolated glyph strokes and edges without support on both axes.
-export function edgeProbe(image:HTMLImageElement){
- const scale=Math.min(1,1600/image.naturalWidth,1000/image.naturalHeight)
- const c=document.createElement('canvas')
- const w=c.width=Math.round(image.naturalWidth*scale),h=c.height=Math.round(image.naturalHeight*scale)
- const g=c.getContext('2d',{willReadFrequently:true})!
- g.drawImage(image,0,0,w,h)
- const data=g.getImageData(0,0,w,h).data
- const diff=(a:number,b:number)=>Math.max(Math.abs(data[a]-data[b]),Math.abs(data[a+1]-data[b+1]),Math.abs(data[a+2]-data[b+2]))
- function find(x:number,y:number,d:number,vertical:boolean){
-  const step=vertical?w*4:4,along=vertical?4:w*4
-  const start=vertical?y:x,end=vertical?h:w,other=vertical?x:y
-  const span=Math.min(vertical?32:18,other,(vertical?w:h)-other-1)
-  if(span<4)return
-  for(let i=start+d*3;i>=2&&i<end-2;i+=d){
-   const offset=(y*w+x)*4+(i-start)*step
-   let score=0
-   for(let j=-span;j<=span;j+=2){
-    const a=offset+j*along
-    if(diff(a-step,a+step)>15)score++
-   }
-   if(score>span*.69)return Math.round((i+(d>0?1:0))/scale)
-  }
+ for(const r of [...sorted,win,...parents,screen,desktop].sort((a,b)=>area(a)-area(b))){
+  if(r.w>=6&&r.h>=6&&!levels.some(b=>same(b,r,3)))levels.push(r)
  }
- return (p:Point):Box[]=>{
-  const x=Math.floor(p.x*scale),y=Math.floor(p.y*scale)
-  const a=find(x,y,-1,false),b=find(x,y,-1,true),u=find(x,y,1,false),v=find(x,y,1,true)
-  return a!=null&&b!=null&&u!=null&&v!=null&&u-a>=48&&v-b>=32?[{x:a,y:b,w:u-a,h:v-b}]:[]
- }
+ const match=best&&levels.find(r=>same(r,best!,3))
+ return {screen,index,win,levels,best:match||win}
 }
 export const handles=['nw','n','ne','e','se','s','sw','w']
 export function move(r:Box,dx:number,dy:number,b:Box):Box{
