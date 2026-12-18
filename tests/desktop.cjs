@@ -4,10 +4,24 @@ const puppeteer=require('puppeteer-core'),assert=require('node:assert/strict'),f
 const b=await puppeteer.launch({executablePath:process.env.ASKNOW_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true,args:['--disable-background-networking']})
 try{
 const p=await b.newPage(),errors=[]
+// Mirror the Windows preview protocol without capturing the user's desktop.
+function editorFrame(){
+ const w=1920,h=1080,bmp=Buffer.alloc(54+w*h*4)
+ bmp.write('BM');bmp.writeUInt32LE(bmp.length,2);bmp.writeUInt32LE(54,10)
+ bmp.writeUInt32LE(40,14);bmp.writeInt32LE(w,18);bmp.writeInt32LE(-h,22)
+ bmp.writeUInt16LE(1,26);bmp.writeUInt16LE(32,28)
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const v=y<60?48:x<360?38:y===780?68:30
+  bmp.writeUInt32LE(0xff000000+v*0x10101,54+(y*w+x)*4)
+ }
+ return bmp
+}
 p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
 await p.setRequestInterception(true)
 p.on('request',req=>{
  const u=new URL(req.url())
+ if(u.hostname==='pickbarcap.localhost'&&u.pathname==='/preview')
+  return req.respond({status:200,contentType:'image/bmp',headers:{'Access-Control-Allow-Origin':'*'},body:editorFrame()})
  if(u.hostname!=='localhost')return req.abort()
  const file=u.pathname==='/'?'index.html':u.pathname.slice(1)
  if(!/^index\.html$|^assets\/[\w.-]+$/.test(file))return req.abort()
@@ -263,7 +277,15 @@ for(const [i,s] of samples.entries()){
  }
  await panel(x,y,s.width,s.height)
 }
-await ev('delete sessionStorage.rendered')
+await ev("sessionStorage.rendered='http://pickbarcap.localhost/preview?seq=1';sessionStorage.options=JSON.stringify({deep:false})")
+await view('capture',1920,1080)
+await p.waitForSelector('.capture-marquee')
+await panel(180,500,360,1020)
+await panel(900,30,1920,60)
+await panel(800,960,1560,300)
+await panel(800,410,1560,720)
+await ev('delete sessionStorage.rendered;delete sessionStorage.options')
+console.log('PASS: cross-origin Windows BMP preview, dark sidebar, title bar, editor and terminal')
 console.log('PASS: rendered AskNow settings sidebar, model card and add button from pixels alone')
 console.log('PASS: visual-only sidebar, header, content, rounded chat bubble, button, thin card, nested image and parent')
 console.log('PASS: smart selection, zoom, layers, physical pixels, crop history, marks, movable controls and double click')

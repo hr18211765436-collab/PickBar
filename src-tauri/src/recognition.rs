@@ -379,6 +379,96 @@ pub fn restore_focus(scene: &Scene, overlay: isize) {
 mod tests {
     use super::*;
     #[test]
+    fn inspect_nested_native_button() {
+        use windows::{
+            core::w,
+            Win32::{
+                Foundation::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::*,
+            },
+        };
+        // Keep a real Win32 provider pumping messages on a separate thread.
+        // The fixture is outside the virtual desktop and never takes focus.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fixture = std::thread::spawn(move || unsafe {
+            let x = GetSystemMetrics(SM_XVIRTUALSCREEN) - 1024;
+            let y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 1024;
+            let root = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                x,
+                y,
+                480,
+                260,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let panel = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!(""),
+                WS_CHILD | WS_VISIBLE,
+                40,
+                20,
+                340,
+                180,
+                root,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let button = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("BUTTON"),
+                w!("OK"),
+                WS_CHILD | WS_VISIBLE,
+                32,
+                40,
+                80,
+                30,
+                panel,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut bounds = RECT::default();
+            GetWindowRect(button, &mut bounds).unwrap();
+            tx.send((GetCurrentThreadId(), root.0 as isize, bounds))
+                .unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                DispatchMessageW(&msg);
+            }
+            DestroyWindow(root).unwrap();
+        });
+        let (tid, root, bounds) = rx.recv().unwrap();
+        let pid = std::process::id();
+        let (ox, oy) = (bounds.left - 100, bounds.top - 100);
+        let hits = native::inspect(root, pid, 110, 110, ox, oy);
+        let outside = native::inspect(root, pid, 90, 90, ox, oy);
+        unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)).unwrap() };
+        fixture.join().unwrap();
+        let expected = Rect {
+            x: 100,
+            y: 100,
+            w: bounds.right - bounds.left,
+            h: bounds.bottom - bounds.top,
+        };
+        assert!(
+            hits.iter().any(|e| e.control && e.rect == expected),
+            "expected {expected:?}, got {}",
+            serde_json::to_string(&hits).unwrap()
+        );
+        assert!(!outside.iter().any(|e| e.rect == expected));
+    }
+
+    #[test]
     fn capture_geometry_only() {
         let mut scene = Scene::default();
         native::collect(&mut scene, -1024, -300, true);
