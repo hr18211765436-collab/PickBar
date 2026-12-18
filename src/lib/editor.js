@@ -1,14 +1,15 @@
 // Imperative drawing surface. Only the flattened PNG leaves this instance.
-export function createEditor(cn,base,onDouble){
+export function createEditor(cn,base,onDouble,source,initial,onCrop){
 const $=id=>document.getElementById(id)
+let crop=initial,drag=null
 let ctx=cn.getContext('2d'),shapes=[],undo=[],redo=[],active=-1,tool=0,color='#fa574e',weight=4
 function bind(){
-let drag=null,frame=0
+let frame=0
 const scale=()=>cn.width/cn.getBoundingClientRect().width
 const pt=e=>{let r=cn.getBoundingClientRect();return [(e.clientX-r.x)*scale(),(e.clientY-r.y)*scale()]}
 function queue(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(cn&&cn.isConnected)paint()})}
 cn.onpointerdown=e=>{
- if(e.button||drag)return
+ if(e.button||drag||tool<0)return
  if($('annotation')){$('annotation').blur();return}
  const [x,y]=pt(e),k=scale(),hit=target(x,y,k)
 
@@ -28,6 +29,7 @@ cn.onpointerdown=e=>{
  cn.setPointerCapture(e.pointerId);paint()
 }
 function update(e){
+ if(tool<0)return
  const [x,y]=pt(e),k=scale()
  if(!drag){cn.style.cursor=target(x,y,k)?.cursor||(tool===4?'text':'crosshair');return}
  const d=drag,dx=x-d.x,dy=y-d.y
@@ -55,6 +57,7 @@ cn.onpointermove=update
 cn.onpointerup=e=>{if(!drag)return;update(e);drag=null;paint()}
 cn.onpointercancel=cn.onlostpointercapture=()=>{drag=null}
 cn.ondblclick=e=>{
+ if(tool<0)return
  const hit=target(...pt(e),scale())
  if(hit&&shapes[hit.i].t===4){active=hit.i;editText(false);return}
  if(tool!==4&&tool!==7&&!hit)onDouble()
@@ -111,8 +114,33 @@ function editText(fresh){
  }
  paint();layout();input.focus({preventScroll:true});input.select()
 }
-function backup(){undo.push(structuredClone(shapes));redo=[]}
-function step(forward){let a=forward?redo:undo;if(a.length){(forward?undo:redo).push(shapes);shapes=a.pop();active=-1;paint()}}
+function snapshot(){return {shapes:structuredClone(shapes),crop}}
+function backup(){undo.push(snapshot());redo=[]}
+function loadCrop(next){
+ crop=next
+ cn.width=base.width=next.w;cn.height=base.height=next.h
+ base.getContext('2d').drawImage(source,next.x,next.y,next.w,next.h,0,0,next.w,next.h)
+}
+function resize(next){
+ if(!crop||drag)return
+ $('annotation')?.blur()
+ backup()
+ const dx=crop.x-next.x,dy=crop.y-next.y
+ for(const s of shapes){
+  s.x+=dx;s.X+=dx;s.y+=dy;s.Y+=dy
+  s.p=s.p.map(([x,y])=>[x+dx,y+dy])
+ }
+ active=-1;loadCrop(next);paint()
+}
+function step(forward){
+ const stack=forward?redo:undo
+ if(!stack.length||drag)return
+ ;(forward?undo:redo).push(snapshot())
+ const prev=stack.pop()
+ shapes=prev.shapes;active=-1
+ if(prev.crop&&prev.crop!==crop){loadCrop(prev.crop);onCrop(prev.crop)}
+ paint()
+}
 function del(){if(active>=0){backup();shapes.splice(active,1);active=-1;paint()}}
 function bounds(s){
  if(s.t===6){let r=11*s.k+s.w;return [s.x-r,s.y-r,2*r,2*r]}
@@ -156,7 +184,15 @@ bind()
 paint()
 return {
   select(t,c,w){tool=t;color=c;weight=w;active=-1;paint()},
-  step,del,
+  step,del,resize,
+  hasMarks(){return shapes.length>0||!!drag},
+  drawing(){return !!drag},
+  dismiss(){
+   if($('annotation')){$('annotation').blur();return true}
+   if(drag){if(drag.changed){shapes=undo.pop().shapes}drag=null;active=-1;paint();return true}
+   if(active<0)return false
+   active=-1;paint();return true
+  },
   exportPNG(){
    $('annotation')?.blur()
    paint(true)

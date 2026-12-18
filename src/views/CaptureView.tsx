@@ -1,162 +1,292 @@
-import { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { Annotation } from '../components/Annotation'
-import { applyResolvedTheme } from '../types'
-import { AppConfig, ScreenCaptureSession } from '../types'
+import {useEffect,useRef,useState} from 'react'
+import {invoke} from '@tauri-apps/api/core'
+import {Annotation,Surface} from '../components/Annotation'
+import {applyResolvedTheme,AppConfig,ScreenCaptureSession} from '../types'
+import {Box,Point,Drag,adjust,candidates,clamp,clip,defaults,edgeProbe,handles,inside,move,same,snapPoint} from '../lib/capture'
+import '../styles/capture.css'
 
-interface Rect {
-  x: number
-  y: number
-  w: number
-  h: number
+type Gesture=Drag&{id:number;started:boolean;last?:Box;origin?:Point}
+const cancel=()=>void invoke('cancel_screen_capture')
+export function CaptureView(){
+ const [session,setSession]=useState<ScreenCaptureSession>()
+ const [config,configure]=useState<AppConfig>()
+ const [error,fail]=useState('')
+ const [ready,loaded]=useState(false)
+ const [size,resize]=useState({w:innerWidth,h:innerHeight})
+ const image=useRef<HTMLImageElement>(null)
+ const surface=useRef<Surface|null>(null)
+ const [box,display]=useState<Box>()
+ const [locked,lock]=useState(false)
+ const [moving,setMoving]=useState(false)
+ const [lens,zoom]=useState<Point>()
+ const [space,hold]=useState(false)
+ const busy=useRef(false)
+ const [sending,send]=useState(false)
+ const opts={...defaults,...config?.center.captureSettings}
+ const sx=(session?.width||size.w)/size.w,sy=(session?.height||size.h)/size.h
+ const css=(r:Box)=>({x:r.x/sx,y:r.y/sy,w:r.w/sx,h:r.h/sy})
+ const scene=session?.scene
+ const lastScreen=useRef<Box>()
+ useEffect(()=>{
+  document.body.className='view-capture'
+  void invoke<string>('get_effective_theme').then(applyResolvedTheme)
+  void invoke<AppConfig>('get_config').then(configure)
+  void invoke<ScreenCaptureSession>('get_capture_session').then(s=>s?setSession(s):cancel())
+  const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.capture-bg')?.getAttribute('data-ready'))cancel()}
+  window.addEventListener('keydown',escape)
+  const onResize=()=>resize({w:innerWidth,h:innerHeight})
+  window.addEventListener('resize',onResize)
+  return ()=>{window.removeEventListener('resize',onResize);window.removeEventListener('keydown',escape)}
+ },[])
+
+ useEffect(()=>{
+  if(!ready||!session||!config)return
+  const desktop={x:0,y:0,w:session.width,h:session.height}
+  const data=session.scene||{screens:[desktop],windows:[]}
+  const settings={...defaults,...config.center.captureSettings}
+  const token=session.previewUrl
+  const node=document.querySelector<HTMLElement>('.capture-overlay')!
+  let pointer:Point={x:data.cursor?.[0]??0,y:data.cursor?.[1]??0}
+  let current:Box|undefined,preview:Box|undefined,gesture:Gesture|undefined
+  let lastClick:Point|undefined,clickTime=0
+  let alt=false,pan=false,manual=false,dead=false,loading=false
+  let extra:Box[]=[],deep:Box[]=[],index=-1,timer=0,frame=0,anchor=pointer
+  let probe:ReturnType<typeof edgeProbe>|undefined
+  const px=()=>desktop.w/innerWidth
+  const point=(e:MouseEvent)=>({x:clamp(Math.round(e.clientX*px()),0,desktop.w-1),y:clamp(Math.round(e.clientY*desktop.h/innerHeight),0,desktop.h-1)})
+  const levels=()=>candidates(data,desktop,pointer,[...deep,...extra],px())
+  const monitor=()=>data.screens.find(s=>inside(s,pointer))||desktop
+  const remember=(r:Box)=>{void invoke('remember_crop',{session:token,rect:r})}
+  function commit(r:Box,history=true){
+   if(r.w<2||r.h<2)return
+   if(current&&history&&!same(current,r))surface.current?.editor.resize(r)
+   current=r;preview=r;lastScreen.current=monitor();lock(true);display(r);fail('');remember(r)
+  }
+  undoCrop.current=r=>commit(r,false)
+  function refresh(){
+   if(current||gesture||alt||!settings.auto||manual||dead)return
+   const {best}=levels()
+   if(preview&&same(preview,best,2))return
+   if(preview&&inside(preview,pointer,3*px())&&!inside(preview,pointer,-3*px()))return
+   preview=best;display(best)
+  }
+  function enrich(){
+   if(dead||gesture||current||manual||alt||!settings.auto)return
+   if(settings.content){
+    try{
+     probe??=edgeProbe(image.current!)
+     extra=probe(pointer)
+    }catch{extra=[]}
+    refresh()
+   }
+   if(!settings.deep||index<0||loading)return
+   const at=pointer,root=index
+   loading=true
+   void invoke<Box[]>('inspect_capture',{session:token,index:root,...at}).then(rows=>{
+    if(dead||current||gesture||root!==index||!Array.isArray(rows))return
+    deep=rows.filter(r=>inside(r,pointer))
+    refresh()
+   }).catch(()=>{}).finally(()=>{
+    loading=false
+    if(!dead&&at!==pointer&&!current&&!gesture){clearTimeout(timer);timer=window.setTimeout(enrich,50)}
+   })
+  }
+  function hover(){
+   frame=0
+   if(current||gesture||dead||!settings.auto||alt)return
+   if(manual&&Math.hypot(pointer.x-anchor.x,pointer.y-anchor.y)<=5*px())return
+   manual=false
+   const next=data.windows.findIndex(w=>inside(w.rect,pointer))
+   if(next!==index){deep=[];extra=[];index=next}
+   refresh()
+   clearTimeout(timer);timer=window.setTimeout(enrich,28)
+  }
+  function cycle(dir:number){
+   if(!settings.auto||alt||gesture||surface.current&&(!surface.current.idle||surface.current.editor.hasMarks()))return
+   const {levels:all,best}=levels()
+   const r=current||preview||best
+   let i=all.findIndex(v=>same(v,r,2))
+   if(i<0)i=all.findIndex(v=>same(v,best,2))
+   const next=all[clamp(i+dir,0,all.length-1)]
+   if(!next)return
+   manual=true;anchor=pointer
+   if(current)commit(next)
+   else {preview=next;display(next)}
+  }
+  function back(){
+   if(busy.current)return
+   if(gesture){
+    gesture=undefined;setMoving(false);zoom(undefined);display(current||preview);return
+   }
+   if(surface.current?.editor.dismiss())return
+   if(current){
+    lastClick=undefined;current=undefined;preview=undefined;manual=false;lock(false);display(undefined);hover()
+   }else cancel()
+  }
+  function nearby(p:Point){
+   const root=data.windows.find(w=>inside(w.rect,p,6*px()))
+   const edges=[...data.screens,...(root?[root.rect,...root.children]:[]),...deep,...extra]
+   return edges.map(r=>clip(r,desktop)).filter(r=>r.w>0&&r.h>0)
+  }
+  function down(e:PointerEvent){
+   if(e.button!==0||busy.current||gesture||surface.current?.editor.drawing())return
+   const el=e.target as HTMLElement
+   if(el.closest('.ask-tools')||el.id==='annotation')return
+   if(document.getElementById('annotation')){document.getElementById('annotation')?.blur();e.stopPropagation();return}
+   pointer=point(e)
+   const edge=el.dataset.edge
+   const over=current&&inside(current,pointer)
+   if(over&&!edge&&!pan&&!surface.current?.idle)return
+   if(!current&&(!preview||!inside(preview,pointer)))hover()
+   const kind=edge||(over||pan&&current?'move':'new')
+   const origin=kind==='new'&&settings.snap&&!e.altKey?snapPoint(pointer,nearby(pointer),5*px()):pointer
+   gesture={from:pointer,origin,kind,old:current,id:e.pointerId,started:false}
+   node.setPointerCapture(e.pointerId)
+   e.preventDefault();e.stopPropagation()
+  }
+  function drag(e:PointerEvent){
+   pointer=point(e)
+   const d=gesture
+   if(!d){
+    if(!current&&!frame)frame=requestAnimationFrame(hover)
+    return
+   }
+   if(d.id!==e.pointerId)return
+   if(!d.started&&Math.hypot(pointer.x-d.from.x,pointer.y-d.from.y)<3*px())return
+   d.started=true
+   const edges=settings.snap&&!e.altKey?nearby(pointer):[]
+   if(d.origin&&!e.altKey)d.from=d.origin
+   const r=adjust(d,pointer,desktop,edges,edges.length?5*px():0,e.shiftKey)
+   d.last=r
+   display(r);setMoving(true)
+   if(settings.zoom&&d.kind!=='move'){
+    const nearest=(v:number,start:number,len:number)=>Math.abs(v-start)<Math.abs(v-start-len)?start:start+len
+    zoom({x:/[we]|new/.test(d.kind)?nearest(pointer.x,r.x,r.w):pointer.x,y:/[ns]/.test(d.kind)?nearest(pointer.y,r.y,r.h):pointer.y})
+   }
+  }
+  function up(e:PointerEvent){
+   const d=gesture
+   if(!d||d.id!==e.pointerId)return
+   drag(e);gesture=undefined;zoom(undefined);setMoving(false)
+   if(d.started){
+    lastClick=undefined
+    if(d.last&&d.last.w>=2&&d.last.h>=2)commit(d.last)
+    else display(current||preview)
+    return
+   }
+   if(d.kind==='new'){
+    if(settings.auto&&!alt&&!e.altKey)commit(!current&&preview&&inside(preview,pointer)?preview:levels().best)
+    else if(!current)display(undefined)
+   }
+   if(d.kind!=='move'&&d.kind!=='new'){lastClick=undefined;return}
+   const now=performance.now()
+   if(current&&lastClick&&now-clickTime<420&&Math.hypot(lastClick.x-pointer.x,lastClick.y-pointer.y)<5*px()){
+    surface.current?.submit(settings.double);lastClick=undefined
+   }else{lastClick=pointer;clickTime=now}
+  }
+  function key(e:KeyboardEvent){
+   if(e.target instanceof HTMLTextAreaElement||busy.current)return
+   if(e.key==='Escape'){e.preventDefault();if(!e.repeat)back();return}
+   if(e.key==='Alt'){
+    alt=true;e.preventDefault()
+    if(!current&&!gesture){preview=undefined;display(undefined)}
+    return
+   }
+   if(e.key===' '){e.preventDefault();pan=true;hold(true);return}
+   if(gesture||surface.current?.editor.drawing()){e.preventDefault();return}
+   if(e.key==='Enter'){
+    e.preventDefault()
+    if(e.repeat)return
+    if(!current&&preview)commit(preview)
+    else if(current)surface.current?.submit('ocr_translate')
+    return
+   }
+   if(e.target instanceof HTMLInputElement&&e.target.matches(':focus-visible'))return
+   const k=e.key.toLowerCase()
+   const {win,screen}=levels()
+   if(k==='a'&&e.ctrlKey){e.preventDefault();commit(desktop)}
+   else if(!e.ctrlKey&&!e.altKey&&!e.metaKey){
+    if(k==='w')commit(win)
+    if(k==='f')commit(screen)
+    if(k==='r'&&data.previous)commit(data.previous)
+    if(current&&k.startsWith('arrow')){
+     e.preventDefault()
+     const step=e.shiftKey?10:1
+     commit(move(current,k==='arrowleft'?-step:k==='arrowright'?step:0,k==='arrowup'?-step:k==='arrowdown'?step:0,desktop))
+    }
+   }
+  }
+  function release(e:KeyboardEvent){
+   if(e.key==='Alt'){alt=false;manual=false;hover()}
+   if(e.key===' '){pan=false;hold(false)}
+  }
+  function wheel(e:WheelEvent){
+   if((e.target as HTMLElement).closest('.ask-tools')||document.getElementById('annotation'))return
+   e.preventDefault();pointer=point(e);if(e.deltaY)cycle(e.deltaY<0?1:-1)
+  }
+  function context(e:MouseEvent){e.preventDefault();back()}
+  function lost(){if(gesture)back()}
+  function blur(){pan=false;hold(false);alt=false;lost()}
+  node.addEventListener('pointerdown',down,true)
+  node.addEventListener('pointermove',drag)
+  node.addEventListener('pointerup',up)
+  node.addEventListener('lostpointercapture',lost)
+  node.addEventListener('wheel',wheel,{passive:false})
+  window.addEventListener('contextmenu',context)
+  window.addEventListener('keydown',key,true)
+  window.addEventListener('keyup',release)
+  window.addEventListener('blur',blur)
+  if(data.cursor)hover()
+  return ()=>{
+   dead=true;clearTimeout(timer);cancelAnimationFrame(frame)
+   node.removeEventListener('pointerdown',down,true)
+   node.removeEventListener('pointermove',drag)
+   node.removeEventListener('pointerup',up)
+   node.removeEventListener('lostpointercapture',lost)
+   node.removeEventListener('wheel',wheel)
+   window.removeEventListener('contextmenu',context)
+   window.removeEventListener('keydown',key,true)
+   window.removeEventListener('keyup',release)
+   window.removeEventListener('blur',blur)
+  }
+ },[ready,session,config])
+ const undoCrop=useRef<(r:Box)=>void>(()=>{})
+ async function submit(action:string,composite:string){
+  if(!session||!box||busy.current||moving)return
+  busy.current=true;send(true)
+  try{await invoke('submit_screen_capture',{composite,action,anchorX:session.originX+Math.round(box.x+box.w/2),anchorY:session.originY+box.y+box.h})}
+  catch(e){fail(String(e));busy.current=false;send(false)}
+ }
+ const r=box&&css(box)
+ const viewport={x:0,y:0,w:size.w,h:size.h}
+ const screenAt=(p:Point)=>clip(css(scene?.screens.find(s=>inside(s,p))||lastScreen.current||{x:0,y:0,w:size.w*sx,h:size.h*sy}),viewport)
+ const screen=box?screenAt({x:box.x+box.w-1,y:box.y+box.h-1}):viewport
+ const corner=box?screenAt(box):viewport
+ return <div className={'capture-overlay'+(space?' panning':'')}>
+  {session&&<img ref={image} crossOrigin="anonymous" src={session.previewUrl} className="capture-bg" draggable={false} alt=""
+   onError={()=>fail('无法载入截图，请按 Esc 后重试')} onLoad={()=>{loaded(true);void invoke('show_capture_window')}} data-ready={ready&&config?'true':undefined}/>}
+  {!r&&<div className="capture-dim-full"/>}
+  {r&&box&&<>
+   {locked&&image.current&&<Annotation order={config?.center.captureActions} rect={r} crop={box} screen={screen}
+    double={opts.double} handle={surface} moving={moving} onCrop={b=>undoCrop.current(b)} image={image.current}
+    disabled={sending} onSubmit={submit} onCancel={cancel}/>}
+   <div className="capture-marquee" style={{left:r.x,top:r.y,width:r.w,height:r.h}}>
+    {locked&&!moving&&handles.map(h=><i key={h} data-edge={h} style={{cursor:h+'-resize',left:h.includes('w')?0:h.includes('e')?'100%':'50%',top:h.includes('n')?0:h.includes('s')?'100%':'50%'}}/>)}
+    {locked&&!moving&&['n','s','e','w'].map(h=><b key={h} data-edge={h} style={{cursor:h+'-resize'}}/>)}
+   </div>
+   {opts.size&&<div className="capture-size-badge" style={{left:clamp(r.x,corner.x+3,corner.x+corner.w-115),top:r.y>=corner.y+28?r.y-26:corner.y+7}}>{box.w} × {box.h}</div>}
+  </>}
+  {lens&&image.current&&<Loupe p={lens} x={lens.x/sx} y={lens.y/sy} screen={screenAt(lens)} image={image.current}/>}
+  {error&&<div className="capture-guide-pill">{error}</div>}
+ </div>
 }
 
-export function CaptureView() {
-  const [order,setOrder]=useState<string[]|null>()
-  const [session, setSession] = useState<ScreenCaptureSession | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const [rect, setRect] = useState<Rect | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-
-  const startRef = useRef<{ x: number; y: number } | null>(null)
-  const [error,setError]=useState("")
-  const image=useRef<HTMLImageElement>(null)
-  const shownRef = useRef(false)
-
-  const revealWindowOnce = () => {
-    if (shownRef.current) return
-    shownRef.current = true
-    void invoke('show_capture_window')
-  }
-
-  useEffect(() => {
-    document.body.className = 'view-capture'
-    void invoke<string>('get_effective_theme').then(applyResolvedTheme)
-    void invoke<AppConfig>('get_config').then(cfg=>setOrder(cfg.center?.captureActions))
-    invoke<ScreenCaptureSession | null>('get_capture_session').then((sess) => {
-      if (!sess) {
-        void invoke('cancel_screen_capture')
-        return
-      }
-      setSession(sess)
-    })
-
-    // Safety net: ensure overlay becomes visible even if img load fires early
-    const fallbackTimer = setTimeout(revealWindowOnce, 220)
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.preventDefault()
-        void invoke('cancel_screen_capture')
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      clearTimeout(fallbackTimer)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [])
-
-  const submitAction = async (action:string,composite:string) => {
-    if (!session || !rect || submitting) return
-    setSubmitting(true)
-    try {
-      await invoke('submit_screen_capture', {
-        composite,action,
-        anchorX:session.originX+Math.round((rect.x+rect.w/2)*session.width/innerWidth),
-        anchorY:session.originY+Math.round((rect.y+rect.h)*session.height/innerHeight)
-      })
-    } catch(e) {setError(String(e));setSubmitting(false)}
-  }
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button === 2) {
-      e.preventDefault()
-      void invoke('cancel_screen_capture')
-      return
-    }
-    if (e.button !== 0) return
-    if ((e.target as HTMLElement).closest('.editor-area')) return
-    setRect(null);setError('')
-
-    startRef.current = { x: e.clientX, y: e.clientY }
-    setDragging(true)
-    setRect({ x: e.clientX, y: e.clientY, w: 0, h: 0 })
-  }
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!dragging || !startRef.current) return
-    const sx = startRef.current.x
-    const sy = startRef.current.y
-    const x = Math.min(sx, e.clientX)
-    const y = Math.min(sy, e.clientY)
-    const w = Math.abs(e.clientX - sx)
-    const h = Math.abs(e.clientY - sy)
-    setRect({ x, y, w, h })
-  }
-
-  const handleMouseUp = () => {
-    if (!dragging) return
-    setDragging(false)
-    if (rect && (rect.w < 8 || rect.h < 8)) {
-      setRect(null)
-    }
-  }
-
-  const hasSelection = Boolean(rect && rect.w >= 8 && rect.h >= 8)
-
-  return (
-    <div
-      className="capture-overlay"
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        void invoke('cancel_screen_capture')
-      }}
-    >
-      {session && (
-        <img
-          ref={image} crossOrigin="anonymous" src={session.previewUrl}
-          onError={()=>setError('无法载入截图，请按 Esc 后重试')}
-          alt=""
-          className="capture-bg"
-          draggable={false}
-          onLoad={revealWindowOnce}
-        />
-      )}
-
-      {!hasSelection && <div className="capture-dim-full" />}
-
-      {!hasSelection && (
-        <div className="capture-guide-pill">
-          拖拽框选图片或文字区域 · 标注、提问、翻译或提取文字 · 右键或 Esc 取消
-        </div>
-      )}
-
-      {rect && (rect.w > 1 || rect.h > 1) && (
-        <div
-          className="capture-marquee"
-          style={{
-            left: rect.x,
-            top: rect.y,
-            width: rect.w,
-            height: rect.h
-          }}
-
-        >
-          <div className="capture-size-badge">
-            {Math.round(rect.w)} × {Math.round(rect.h)}
-          </div>
-        </div>
-      )}
-
-      {hasSelection && rect && !dragging && image.current && (
-        <Annotation order={order} rect={rect} image={image.current} disabled={submitting}
-          onSubmit={submitAction} onCancel={()=>void invoke('cancel_screen_capture')} />
-      )}
-      {error && <div className="capture-guide-pill">{error}</div>}
-    </div>
-  )
+function Loupe({p,x,y,screen,image}:{p:Point;x:number;y:number;screen:Box;image:HTMLImageElement}){
+ const ref=useRef<HTMLCanvasElement>(null)
+ useEffect(()=>{
+  const g=ref.current!.getContext('2d')!
+  g.imageSmoothingEnabled=false;g.clearRect(0,0,111,81)
+  g.drawImage(image,p.x-18,p.y-13,37,27,0,0,111,81)
+ },[p,image])
+ return <div className="crop-lens" style={{left:x+140<screen.x+screen.w?x+19:x-132,top:y+110<screen.y+screen.h?y+19:y-102}}><canvas ref={ref} width={111} height={81}/></div>
 }

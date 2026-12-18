@@ -9,6 +9,8 @@ const BMP_HEADER_LEN: usize = 54;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenCaptureSession {
+    #[serde(default)]
+    pub scene:crate::recognition::Scene,
     /// Virtual screen origin X in physical pixels
     pub origin_x: i32,
     /// Virtual screen origin Y in physical pixels
@@ -173,7 +175,7 @@ fn capture_windows() -> Result<ScreenCaptureSession, String> {
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-        SRCCOPY,
+        SRCCOPY, CAPTUREBLT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -199,7 +201,8 @@ fn capture_windows() -> Result<ScreenCaptureSession, String> {
         let hbm = CreateCompatibleBitmap(hdc_screen, vw, vh);
         let old_obj = SelectObject(hdc_mem, hbm);
 
-        let blt_ok = BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, SRCCOPY).is_ok();
+        let blt_ok = BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, SRCCOPY | CAPTUREBLT).is_ok()
+            || BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, SRCCOPY).is_ok();
 
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -249,6 +252,7 @@ fn capture_windows() -> Result<ScreenCaptureSession, String> {
         }
 
         Ok(ScreenCaptureSession {
+            scene:Default::default(),
             origin_x: vx,
             origin_y: vy,
             width,
@@ -298,6 +302,7 @@ fn capture_macos() -> Result<ScreenCaptureSession, String> {
     };
 
     Ok(ScreenCaptureSession {
+        scene:Default::default(),
         origin_x: 0,
         origin_y: 0,
         width: info.width,
@@ -330,6 +335,7 @@ mod tests {
         }
 
         let sess = ScreenCaptureSession {
+            scene:Default::default(),
             origin_x: 0,
             origin_y: 0,
             width: w,

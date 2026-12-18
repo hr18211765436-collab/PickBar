@@ -1,5 +1,6 @@
 import {useRef,useState} from 'react'
 import {GripVertical,RotateCcw,X} from 'lucide-react'
+import {defaults as captureDefaults,switches} from '../lib/capture'
 import {choices,resolveModel,tasks} from '../lib/models'
 import {DEFAULT_SELECTION_ACTIONS,ALL_ACTIONS,AppConfig} from '../types'
 import {ACTION_ICON} from '../views/ToolbarView'
@@ -40,7 +41,12 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
  const ids=capture?captureOrder(config.center.captureActions):config.enabledActions
  const items=ids.flatMap(id=>catalog.filter(a=>a.id===id))
  const isAI=(id:string)=>id==='ask'||id.startsWith('ocr_')
- const [annotation,setAnnotation]=useState(false)
+ const [tab,setTab]=useState(0)
+ const annotation=tab===1
+ const prefs={...captureDefaults,...c.captureSettings}
+ function setPref(key:string,value:boolean|string){
+  void save({...config,center:{...c,captureSettings:{...prefs,[key]:value}}})
+ }
  // Older configurations contain only visible tools. Keep their relative order.
  const savedOrder=capture?c.captureLayout:c.selectionLayout
  const layout=[...new Set([...(savedOrder||[]),...ids,...catalog.map(a=>a.id)])]
@@ -97,9 +103,18 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
  return <>
   {capture&&<div className="capture-title"><h2>截图工具</h2>
   <div className="segment capture-tabs" role="group" aria-label="截图工具分类">
-   {['AI 工具','标注工具'].map((name,i)=><button key={name} className={'segment-btn'+(annotation===!!i?' active':'')}
-    aria-pressed={annotation===!!i} onClick={()=>setAnnotation(!!i)}>{name}</button>)}
+   {['AI 工具','标注工具','截图设置'].map((name,i)=><button key={name} className={'segment-btn'+(tab===i?' active':'')}
+    aria-pressed={tab===i} onClick={()=>setTab(i)}>{name}</button>)}
   </div></div>}
+  {capture&&tab===2?<section className="card sc-list">
+   {(Object.keys(switches) as (keyof typeof switches)[]).map(k=><div key={k}>
+    <span>{switches[k]}</span>
+    <button role="switch" aria-checked={prefs[k]} aria-label={switches[k]} className={'switch'+(prefs[k]?' on':'')} onClick={()=>setPref(k,!prefs[k])}/>
+   </div>)}
+   <div>双击选区执行动作<select aria-label="双击选区执行动作" value={prefs.double} onChange={e=>setPref('double',e.target.value)}>
+    <option value="ocr_translate">翻译</option><option value="ocr_extract">OCR</option><option value="ocr_explain">解释</option><option value="ask">引用</option><option value="none">无操作</option>
+   </select></div>
+  </section>:<>
   <div className="sc-row">
    <button className="btn" onClick={()=>editPrompt('global')}>全局提示词</button>
    <button className="btn" title="恢复工具栏默认布局" onClick={()=>update(capture?captureOrder():DEFAULT_SELECTION_ACTIONS)}><RotateCcw size={14}/>恢复默认布局</button>
@@ -126,6 +141,6 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
      dialog.current?.close()
     }}>保存</button>
    </div>
-  </dialog>
+  </dialog></>}
  </>
 }

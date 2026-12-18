@@ -65,6 +65,8 @@
 
 .capture-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .capture-title h2{white-space:nowrap}
-.capture-tabs.segment{width:240px;min-width:160px;margin:0}
+.capture-tabs.segment{width:300px;min-width:160px;margin:0}
 .capture-tabs .segment-btn{font-size:14px}
 .bar-list .switch{flex:none}
+
+@media(max-width:560px){.capture-tabs .segment-btn{font-size:12px;padding:6px 3px;white-space:nowrap}.capture-tabs.segment{width:220px}}

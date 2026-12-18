@@ -1,0 +1,343 @@
+//! Capture-local physical rectangles. No window titles, accessible names or text.
+use crate::AppState;
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use tauri::{AppHandle, State};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Rect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Window {
+    rect: Rect,
+    children: Vec<Rect>,
+    owner: Option<Rect>,
+    #[serde(skip)]
+    handle: isize,
+    #[serde(skip)]
+    pid: u32,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Scene {
+    #[serde(skip)]
+    foreground: isize,
+    screens: Vec<Rect>,
+    windows: Vec<Window>,
+    cursor: Option<(i32, i32)>,
+    previous: Option<Rect>,
+    #[serde(skip)]
+    layout: Vec<(i32, i32, u32, u32, u64)>,
+}
+static LAST: Mutex<Option<(Vec<(i32, i32, u32, u32, u64)>, Rect)>> = Mutex::new(None);
+
+pub fn snapshot(app: &AppHandle, ox: i32, oy: i32, enabled: bool) -> Scene {
+    let mut scene = Scene::default();
+    for m in app.available_monitors().unwrap_or_default() {
+        let (p, s) = (m.position(), m.size());
+        scene
+            .layout
+            .push((p.x, p.y, s.width, s.height, m.scale_factor().to_bits()));
+        scene.screens.push(Rect {
+            x: p.x - ox,
+            y: p.y - oy,
+            w: s.width as i32,
+            h: s.height as i32,
+        });
+    }
+    scene.layout.sort();
+    let mut last = LAST.lock().unwrap();
+    if let Some((layout, r)) = &*last {
+        if *layout == scene.layout {
+            scene.previous = Some(r.clone())
+        } else {
+            *last = None
+        }
+    }
+    drop(last);
+    #[cfg(windows)]
+    native::collect(&mut scene, ox, oy, enabled);
+    scene
+}
+
+#[tauri::command]
+pub fn remember_crop(state: State<'_, AppState>, rect: Rect, session: String) {
+    let lock = state.active_capture.lock().unwrap();
+    if let Some(s) = lock.as_ref() {
+        if s.preview_url == session
+            && rect.w > 0
+            && rect.h > 0
+            && rect.x >= 0
+            && rect.y >= 0
+            && rect.x.saturating_add(rect.w) <= s.width as i32
+            && rect.y.saturating_add(rect.h) <= s.height as i32
+        {
+            *LAST.lock().unwrap() = Some((s.scene.layout.clone(), rect));
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn inspect_capture(
+    app: AppHandle,
+    session: String,
+    index: usize,
+    x: i32,
+    y: i32,
+) -> Vec<Rect> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let (hwnd, pid, ox, oy) = {
+            let lock = state.active_capture.lock().unwrap();
+            let Some(s) = lock.as_ref().filter(|s| s.preview_url == session) else {
+                return vec![];
+            };
+            let Some(w) = s.scene.windows.get(index) else {
+                return vec![];
+            };
+            (w.handle, w.pid, s.origin_x, s.origin_y)
+        };
+        return tauri::async_runtime::spawn_blocking(move || {
+            native::inspect(hwnd, pid, x, y, ox, oy)
+        })
+        .await
+        .unwrap_or_default();
+    }
+    #[cfg(not(windows))]
+    vec![]
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use windows::{
+        core::Interface,
+        Win32::{
+            Foundation::{BOOL, HWND, LPARAM, POINT, RECT},
+            System::Com::*,
+            UI::{Accessibility::*, WindowsAndMessaging::*},
+        },
+    };
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmGetWindowAttribute(
+            hwnd: HWND,
+            attr: u32,
+            value: *mut std::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+    unsafe fn attribute<T>(h: HWND, id: u32, v: &mut T) -> bool {
+        DwmGetWindowAttribute(h, id, (v as *mut T).cast(), std::mem::size_of::<T>() as u32) >= 0
+    }
+    fn local(r: RECT, ox: i32, oy: i32) -> Rect {
+        Rect {
+            x: r.left.saturating_sub(ox),
+            y: r.top.saturating_sub(oy),
+            w: r.right.saturating_sub(r.left),
+            h: r.bottom.saturating_sub(r.top),
+        }
+    }
+    struct Enumeration {
+        ox: i32,
+        oy: i32,
+        roots: Vec<Window>,
+        budget: usize,
+    }
+    unsafe extern "system" fn child(h: HWND, param: LPARAM) -> BOOL {
+        let e = &mut *(param.0 as *mut Enumeration);
+        if e.budget == 0 {
+            return BOOL(0);
+        }
+        e.budget -= 1;
+        let mut r = RECT::default();
+        if IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() {
+            let b = local(r, e.ox, e.oy);
+            if b.w >= 8 && b.h >= 8 {
+                if let Some(root) = e.roots.last_mut() {
+                    root.children.push(b)
+                }
+            }
+        }
+        BOOL(1)
+    }
+    unsafe extern "system" fn root(h: HWND, param: LPARAM) -> BOOL {
+        let e = &mut *(param.0 as *mut Enumeration);
+        if e.roots.len() >= 256 {
+            return BOOL(0);
+        }
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+            return BOOL(1);
+        }
+        // Skip transparent click-through overlays and the detached shadows around menus.
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_TRANSPARENT.0 != 0 && ex & WS_EX_LAYERED.0 != 0 {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 128];
+        let n = GetClassNameW(h, &mut buf);
+        if String::from_utf16_lossy(&buf[..n as usize]) == "SysShadow" {
+            return BOOL(1);
+        }
+        let mut hidden = 0u32;
+        if attribute(h, 14, &mut hidden) && hidden != 0 {
+            return BOOL(1);
+        }
+        let mut r = RECT::default();
+        if !attribute(h, 9, &mut r) && GetWindowRect(h, &mut r).is_err() {
+            return BOOL(1);
+        }
+        let rect = local(r, e.ox, e.oy);
+        if rect.w < 8 || rect.h < 8 || r.right <= e.ox || r.bottom <= e.oy {
+            return BOOL(1);
+        }
+        let owner = GetWindow(h, GW_OWNER).ok().and_then(|parent| {
+            let mut bounds = RECT::default();
+            if IsWindowVisible(parent).as_bool()
+                && (attribute(parent, 9, &mut bounds) || GetWindowRect(parent, &mut bounds).is_ok())
+            {
+                Some(local(bounds, e.ox, e.oy))
+            } else {
+                None
+            }
+        });
+        // Office, native terminal and Explorer clients often exclude borders and title bars.
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        let mut children = Vec::new();
+        if GetClientRect(h, &mut client).is_ok()
+            && windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut origin).as_bool()
+        {
+            let inner = Rect {
+                x: origin.x - e.ox,
+                y: origin.y - e.oy,
+                w: client.right,
+                h: client.bottom,
+            };
+            if inner.w > 8 && inner.h > 8 && inner != rect {
+                children.push(inner);
+            }
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        e.roots.push(Window {
+            owner,
+            rect,
+            children,
+            pid,
+            handle: h.0 as isize,
+        });
+        if e.budget > 0 {
+            let _ = EnumChildWindows(h, Some(child), param);
+        }
+        BOOL(1)
+    }
+    pub fn collect(scene: &mut Scene, ox: i32, oy: i32, enabled: bool) {
+        unsafe {
+            scene.foreground = GetForegroundWindow().0 as isize;
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                scene.cursor = Some((pt.x - ox, pt.y - oy))
+            }
+            if enabled {
+                let mut e = Enumeration {
+                    ox,
+                    oy,
+                    roots: vec![],
+                    budget: 2048,
+                };
+                let _ = EnumWindows(Some(root), LPARAM(&mut e as *mut _ as isize));
+                scene.windows = e.roots
+            }
+        }
+    }
+    // One bounded traversal of the underlying window, never ElementFromPoint on the overlay.
+    pub fn inspect(handle: isize, pid: u32, x: i32, y: i32, ox: i32, oy: i32) -> Vec<Rect> {
+        let mut out = vec![];
+        unsafe {
+            let mut now = 0;
+            GetWindowThreadProcessId(HWND(handle as _), Some(&mut now));
+            if now == 0 || now != pid {
+                return out;
+            }
+            if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+                return out;
+            }
+            let _ = (|| -> windows::core::Result<()> {
+                let api: IUIAutomation =
+                    CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+                if let Ok(v) = api.cast::<IUIAutomation2>() {
+                    let _ = v.SetTransactionTimeout(120);
+                    let _ = v.SetConnectionTimeout(120);
+                }
+                let walker = api.ControlViewWalker()?;
+                let mut node = api.ElementFromHandle(HWND(handle as _))?;
+                let start = std::time::Instant::now();
+                for _ in 0..18 {
+                    let mut item = walker.GetFirstChildElement(&node)?;
+                    loop {
+                        if start.elapsed().as_millis() > 180 {
+                            return Ok(());
+                        }
+                        if let Ok(raw) = item.CurrentBoundingRectangle() {
+                            let r = local(raw, ox, oy);
+                            if r.x <= x
+                                && r.y <= y
+                                && r.x.saturating_add(r.w) > x
+                                && r.y.saturating_add(r.h) > y
+                            {
+                                out.push(r);
+                                node = item;
+                                break;
+                            }
+                        }
+                        item = walker.GetNextSiblingElement(&item)?;
+                    }
+                }
+                Ok(())
+            })();
+            CoUninitialize();
+        }
+        out
+    }
+}
+
+#[cfg(windows)]
+pub fn restore_focus(scene: &Scene, overlay: isize) {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+    unsafe {
+        let previous = HWND(scene.foreground as _);
+        if GetForegroundWindow().0 as isize == overlay && IsWindowVisible(previous).as_bool() {
+            let _ = SetForegroundWindow(previous);
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    #[test]
+    fn capture_geometry_only() {
+        let mut scene = Scene::default();
+        native::collect(&mut scene, -1024, -300, true);
+        let encoded = serde_json::to_string(&scene).unwrap();
+        assert!(
+            !encoded.contains("handle")
+                && !encoded.contains("foreground")
+                && !encoded.contains("pid")
+        );
+        assert!(scene.windows.iter().all(|w| w.rect.w > 0 && w.rect.h > 0));
+        assert!(scene.windows.len() <= 256);
+    }
+    #[test]
+    fn disabled_skips_enumeration() {
+        let mut scene = Scene::default();
+        native::collect(&mut scene, 0, 0, false);
+        assert!(scene.windows.is_empty());
+    }
+}

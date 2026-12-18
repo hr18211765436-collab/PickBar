@@ -18,6 +18,7 @@ pub struct Profile {
 #[serde(default, rename_all = "camelCase")]
 pub struct Center {
     pub selection_layout: Vec<String>,
+    pub capture_settings: HashMap<String, serde_json::Value>,
     pub capture_layout: Vec<String>,
     pub capture_actions: Option<Vec<String>>,
     pub unified: bool,
@@ -38,6 +39,7 @@ impl Default for Center {
     fn default() -> Self {
         Self {
             selection_layout: Vec::new(),
+            capture_settings:HashMap::new(),
             capture_layout: Vec::new(),
             capture_actions: None,
             unified: false,

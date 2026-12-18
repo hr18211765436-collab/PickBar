@@ -46,3 +46,8 @@ TypeScript、Vite 和 Edge 桌面回归通过。使用模拟命令验证同服�
 
 ## 划词工具栏
 TypeScript 和 Vite 构建通过。Edge 模拟命令回归通过，检查 1、5、8 项的窗口边界、默认图文顺序、自定义顺序和恢复布局。把手只发起工具栏原生拖动，随后复制操作仍携带原选区文本。跨屏拖动和外部应用焦点尚需在原生窗口实测。
+
+## 智能截图
+- TypeScript、Vite 生产构建和 Rust release 库测试 19 项通过。原生测试检查窗口矩形枚举边界、未序列化句柄和关闭自动识别时跳过枚举。
+- Edge 使用合成双屏、负坐标和两倍缩放验证父子窗口及菜单层级、像素级移动、缩放、吸附和 Alt 解除、Shift 方框、放大镜、恢复、撤销重做、标注锚定、工具栏移动、分级退出、延迟识别、双击与 Enter、禁用选项。使用 MEASURE_CAPTURE=1 运行 tests/desktop.cjs 的一次 30 次合成悬停测试中位数 35.9 ms，P95 42.1 ms，最大 42.6 ms。测量到浏览器帧观察到新尺寸为止，不含原生 UIA 耗时。
+- 尚待 Windows 真机覆盖 Chrome、Edge、微信、QQ、飞书、VS Code、Cursor、Codex、Terminal、PowerShell、CMD、Office、PDF、资源管理器和系统菜单，验证控件覆盖率、焦点恢复、混合 DPI 与实机响应。macOS 沿用手动选择与前端内容识别，未验证。

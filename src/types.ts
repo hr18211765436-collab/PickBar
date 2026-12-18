@@ -17,6 +17,7 @@ export type Center = {
   accounts:Account[]
   probes:Record<string,Probe>
   selectionLayout?:string[]
+  captureSettings?:Partial<import('./lib/capture').Options>
   captureLayout?:string[]
   captureActions?:string[]|null
   profiles:Profile[]
@@ -65,6 +66,7 @@ export interface UpdateCheckResult {
 }
 
 export interface ScreenCaptureSession {
+  scene?:import('./lib/capture').Scene
   originX: number
   originY: number
   width: number

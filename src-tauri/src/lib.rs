@@ -7,6 +7,7 @@ mod doubao;
 mod history;
 mod prompts;
 mod screenshot;
+mod recognition;
 mod selection;
 mod tts;
 mod windows;
@@ -422,8 +423,9 @@ async fn start_screen_capture(
 }
 
 #[tauri::command]
-fn get_capture_session(state: State<'_, AppState>) -> Option<ScreenCaptureSession> {
-    state.active_capture.lock().unwrap().clone()
+fn get_capture_session(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    // Serialize metadata only. Avoid cloning a full virtual desktop for this command.
+    state.active_capture.lock().unwrap().as_ref().and_then(|s|serde_json::to_value(s).ok())
 }
 
 #[tauri::command]
@@ -441,7 +443,11 @@ fn show_capture_window(app: AppHandle, state: State<'_, AppState>) {
 
 #[tauri::command]
 fn cancel_screen_capture(app: AppHandle, state: State<'_, AppState>) {
-    *state.active_capture.lock().unwrap() = None;
+    let session=state.active_capture.lock().unwrap().take();
+    #[cfg(windows)]
+    if let (Some(session),Some(overlay))=(session,app.get_webview_window("capture")){
+        if let Ok(raw)=overlay.hwnd(){recognition::restore_focus(&session.scene,raw.0 as isize)}
+    }
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app_handle.get_webview_window("capture") {
@@ -902,15 +908,18 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
     std::thread::sleep(Duration::from_millis(55));
 
     let t0 = std::time::Instant::now();
-    let sess = capture_virtual_screen()?;
+    let mut sess = capture_virtual_screen()?;
+    let enabled=app.state::<AppState>().config.lock().unwrap().center.capture_settings.get("auto").and_then(|v|v.as_bool()).unwrap_or(true);
+    sess.scene=recognition::snapshot(app,sess.origin_x,sess.origin_y,enabled);
     let capture_ms = t0.elapsed().as_millis();
     let (ox, oy, w, h) = (sess.origin_x, sess.origin_y, sess.width, sess.height);
     app.state::<AppState>()
         .diag
         .push(&format!("screen_capture {}x{} in {}ms", w, h, capture_ms));
+    let token=sess.preview_url.clone();
     *app.state::<AppState>().active_capture.lock().unwrap() = Some(sess);
 
-    WebviewWindowBuilder::new(
+    let overlay=WebviewWindowBuilder::new(
         app,
         "capture",
         WebviewUrl::App("index.html?view=capture".into()),
@@ -923,7 +932,18 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
     .shadow(false)
     .visible(false)
     .build()
-    .map_err(|e| format!("无法打开截图遮罩窗: {}", e))?;
+    .map_err(|e| {
+        app.state::<AppState>().active_capture.lock().unwrap().take();
+        format!("无法打开截图遮罩窗: {}", e)
+    })?;
+    let handle=app.clone();
+    overlay.on_window_event(move|event|{
+        if matches!(event,tauri::WindowEvent::Destroyed){
+            let state=handle.state::<AppState>();
+            let mut active=state.active_capture.lock().unwrap();
+            if active.as_ref().is_some_and(|s|s.preview_url==token){active.take();}
+        }
+    });
 
     // Safety fallback in case CaptureView img onLoad fires before IPC listener is ready
     let app_fb = app.clone();
@@ -1348,6 +1368,8 @@ pub fn run() {
             synthesize_speech,
             start_screen_capture,
             get_capture_session,
+            recognition::remember_crop,
+            recognition::inspect_capture,
             show_capture_window,
             cancel_screen_capture,
             submit_screen_capture,
