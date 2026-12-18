@@ -1032,7 +1032,7 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
     let toggle_item = CheckMenuItem::with_id(
         app,
         "toggle_enabled",
-        "启用划词工具栏",
+        "启用AskNow",
         true,
         initial_enabled,
         None::<&str>,
@@ -1040,33 +1040,33 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
     let input_item = MenuItem::with_id(
         app,
         "quick_input",
-        "独立输入查词 / 翻译 (Alt+Q)",
+        "翻译",
         true,
         None::<&str>,
     )?;
     let capture_item = MenuItem::with_id(
         app,
         "capture_ocr",
-        "截图识图 / OCR (Alt+S)",
+        "截图",
         true,
         None::<&str>,
     )?;
-    let ask_item = MenuItem::with_id(app, "ask", "即问 · 新提问", true, None::<&str>)?;
-    let login_item = MenuItem::with_id(app, "doubao_login", "扫码登录豆包账号", true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "open_settings", "偏好设置与生词本", true, None::<&str>)?;
+    let ask_item = MenuItem::with_id(app, "ask", "对话", true, None::<&str>)?;
+    let login_item = MenuItem::with_id(app, "doubao_login", "登录豆包", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "open_settings", "设置", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出即问 AskNow", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出AskNow", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
-            &toggle_item,
             &ask_item,
             &input_item,
             &capture_item,
-            &login_item,
             &settings_item,
             &sep,
+            &login_item,
+            &toggle_item,
             &quit_item,
         ],
     )?;
