@@ -1,4 +1,6 @@
 mod center;
+mod models;
+mod vault;
 mod config;
 mod diag;
 mod doubao;
@@ -121,7 +123,7 @@ pub fn quit_pickbar(app: &AppHandle) {
 
 #[tauri::command]
 fn get_config(state: State<'_, AppState>) -> AppConfig {
-    state.config.lock().unwrap().clone()
+    state.config.lock().unwrap().public_config()
 }
 
 #[tauri::command]
@@ -132,11 +134,15 @@ fn get_effective_theme(state: State<'_, AppState>) -> String {
 
 #[tauri::command]
 fn update_config(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     next: AppConfig,
 ) -> Result<AppConfig, String> {
+    models::settings_only(&window)?;
     let old = state.config.lock().unwrap().clone();
+    let mut next=next;
+    next.bind_accounts(&old)?;
     let mut used = std::collections::HashSet::new();
     for key in [&next.shortcut, &next.capture_shortcut, &next.input_shortcut, &next.ask_shortcut] {
         if !key.trim().is_empty() && !used.insert(key.trim().to_ascii_lowercase()) {
@@ -177,10 +183,14 @@ fn update_config(
         let _ = register_input_shortcut(&app, &old.input_shortcut, &next.input_shortcut);
     }
 
+    if next.center.accounts.iter().any(|a| !old.center.accounts.iter().any(|b| a.id==b.id && a.sealed==b.sealed))
+        || next.center.profiles.iter().any(|p| !old.center.profiles.iter().any(|q| p.id==q.id && p.account==q.account)) {
+        state.doubao.result_cache.lock().unwrap().clear();
+    }
     *state.config.lock().unwrap() = next.clone();
-    let _ = app.emit("config:changed", &next);
+    let _ = app.emit("config:changed", &next.public_config());
     windows::apply_theme_to_all_windows(&app, &next.theme);
-    Ok(next)
+    Ok(next.public_config())
 }
 
 #[tauri::command]
@@ -1108,7 +1118,7 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
                     windows::hide_toolbar(app);
                 }
                 *state.config.lock().unwrap() = cfg.clone();
-                let _ = app.emit("config:changed", &cfg);
+                let _ = app.emit("config:changed", &cfg.public_config());
             }
             "ask" => open_ask(app),
             "quick_input" => {
@@ -1193,7 +1203,7 @@ pub fn run() {
         ))
         .setup(|app| {
             let handle = app.handle().clone();
-            let cfg = load_config(&handle);
+            let cfg = load_config(&handle)?;
             let session = load_doubao_session(&handle);
             let is_logged_in = session.is_logged_in();
 
@@ -1315,6 +1325,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            models::model_request,
+            models::reveal_model_key,
             get_config,
             get_effective_theme,
             update_config,

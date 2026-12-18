@@ -2,8 +2,12 @@ use crate::config::{AppConfig, BackendKind, OpenAiConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Profile {
+    pub account: String,
+    pub thinking: bool,
+    pub nonstream: bool,
     pub id: String,
     pub name: String,
     pub vision: bool,
@@ -16,6 +20,11 @@ pub struct Center {
     pub selection_layout: Vec<String>,
     pub capture_layout: Vec<String>,
     pub capture_actions: Option<Vec<String>>,
+    pub unified: bool,
+    pub order: Vec<String>,
+    pub disabled: Vec<String>,
+    pub accounts: Vec<crate::models::Account>,
+    pub probes: HashMap<String, serde_json::Value>,
     pub profiles: Vec<Profile>,
     pub default_model: String,
     pub routes: HashMap<String, String>,
@@ -31,6 +40,11 @@ impl Default for Center {
             selection_layout: Vec::new(),
             capture_layout: Vec::new(),
             capture_actions: None,
+            unified: false,
+            order: vec![],
+            disabled: vec![],
+            accounts: vec![],
+            probes: HashMap::new(),
             profiles: vec![],
             default_model: String::new(),
             routes: HashMap::new(),
@@ -60,10 +74,13 @@ impl AppConfig {
             .get(task)
             .filter(|v| !v.is_empty())
             .unwrap_or(&c.default_model);
+        if c.disabled.contains(id) {
+            return Err("工具绑定的模型已停用，请重新启用或手动切换模型".into());
+        }
         match id.as_str() {
-            "" => (), // Original default, including pre-upgrade API settings.
+            "" if !c.unified => (), // Original default, including pre-upgrade API settings.
             "doubao" => self.backend = BackendKind::Doubao,
-            "open_ai_compatible" => self.backend = BackendKind::OpenAiCompatible,
+            "open_ai_compatible" if !c.unified => self.backend = BackendKind::OpenAiCompatible,
             _ => {
                 let profile = c
                     .profiles
@@ -75,9 +92,21 @@ impl AppConfig {
                 }
                 self.backend = BackendKind::OpenAiCompatible;
                 self.openai = profile.api.clone();
+                if c.unified {
+                    let account = c
+                        .accounts
+                        .iter()
+                        .find(|a| a.id == profile.account)
+                        .ok_or("模型账号不存在")?;
+                    self.openai.base_url = account.base_url.clone();
+                    self.openai.api_key = account.secret()?;
+                    self.nonstream = profile.nonstream;
+                    self.thinking = profile.thinking;
+                }
             }
         }
         if image
+            && !c.unified
             && (id.is_empty() || id == "open_ai_compatible")
             && self.backend == BackendKind::OpenAiCompatible
             && !c.legacy_vision
@@ -113,6 +142,7 @@ mod tests {
             name: "Test".into(),
             vision: false,
             api: OpenAiConfig::default(),
+            ..Default::default()
         });
         cfg.center.default_model = "test".into();
         assert!(cfg.prepare_task("ocr_translate", true, "q".into()).is_err());

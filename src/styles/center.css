@@ -4,7 +4,7 @@
 .sc-layout nav button{color:var(--text-secondary);display:flex;align-items:center;gap:12px;padding:12px;width:100%;border-radius:9px;font-size:14px;margin-bottom:4px;background:none;border:0;cursor:pointer}
 .sc-layout nav button:hover,.sc-layout nav button[aria-current]{background:var(--border);color:var(--text)}
 .sc-layout nav button[aria-current]{font-weight:600}
-.sc-layout nav button:nth-child(4),.sc-layout nav button:nth-child(7){margin-top:19px}
+.sc-layout nav button:nth-child(4),.sc-layout nav button:nth-child(6){margin-top:19px}
 .sc-layout .settings-scroll{min-width:0;padding:25px clamp(16px,4vw,42px);scrollbar-gutter:stable}
 .sc-layout main>*{flex-shrink:0}
 .sc-layout h2{font-size:23px}

@@ -733,7 +733,7 @@ pub async fn run_ai_stream(
     }
     // 0ms instant hit from in-memory LRU cache for repeated lookups / language switches
     let is_cacheable = followup.is_none() && !bypass_cache && action != "search";
-    let cache_key = format!("{:?}", (&cfg.backend, &cfg.openai.base_url, &cfg.openai.model, &action, &target_lang, &prompt.system, &prompt.user));
+    let cache_key = format!("{:?}", (&cfg.center.default_model, &cfg.center.routes, &cfg.backend, &cfg.openai.base_url, &cfg.openai.model, &action, &target_lang, &prompt.system, &prompt.user));
     if is_cacheable {
         if let Some(cached) = rt.cache_get(&cache_key) {
             emit(StreamEventPayload {
@@ -1630,6 +1630,20 @@ impl DoubaoSseState {
 // Channel 3: Optional OpenAI-compatible API backend (Volcano Ark, DeepSeek, etc.)
 // ---------------------------------------------------------------------------
 
+async fn read_api_answer(resp: reqwest::Response, request_id: &str, app: &AppHandle, cancel: &mut watch::Receiver<bool>) -> Result<String, DoubaoStreamErr> {
+    let data = tokio::select! {
+        _ = cancel.changed() => return Err(DoubaoStreamErr::Cancelled),
+        result = resp.json::<Value>() => result.map_err(|_| DoubaoStreamErr::Transport("无效的 JSON 回复".into()))?,
+    };
+    let text = data["choices"][0]["message"]["content"].as_str().filter(|s| !s.is_empty())
+        .ok_or_else(|| DoubaoStreamErr::Transport("模型未返回正文".into()))?;
+    let _ = app.emit("ai:stream", StreamEventPayload {
+        request_id: request_id.into(), kind: "delta".into(), text: Some(text.into()),
+        channel: Some("openai".into()), conversation_id: None, error_code: None, error: None,
+    });
+    Ok(text.into())
+}
+
 async fn stream_openai_compatible(
     http: &reqwest::Client,
     cfg: &AppConfig,
@@ -1654,18 +1668,18 @@ async fn stream_openai_compatible(
     let mut body = json!({
         "model": cfg.openai.model,
         "messages": messages,
-        "stream": true,
+        "stream": !cfg.nonstream,
         "temperature": 0.3
     });
 
     // Disable thinking chain on Volcano Engine Ark for instant translation latency
-    if base.contains("volces.com") {
+    if !cfg.thinking && base.contains("volces.com") {
         body["thinking"] = json!({ "type": "disabled" });
     }
 
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
+    headers.insert(ACCEPT, HeaderValue::from_static(if cfg.nonstream {"application/json"} else {"text/event-stream"}));
     if !cfg.openai.api_key.trim().is_empty() {
         if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", cfg.openai.api_key.trim())) {
             headers.insert(AUTHORIZATION, v);
@@ -1680,15 +1694,11 @@ async fn stream_openai_compatible(
     };
 
     if !resp.status().is_success() {
-        let st = resp.status();
-        let err_txt = resp.text().await.unwrap_or_default();
-        return Err(DoubaoStreamErr::Transport(format!(
-            "API 返回 {}: {}",
-            st,
-            &err_txt[..err_txt.len().min(220)]
-        )));
+        return Err(DoubaoStreamErr::Transport(format!("API 返回 {}", resp.status())));
     }
-
+    if cfg.nonstream || resp.headers().get(CONTENT_TYPE).is_some_and(|v|v.as_bytes().starts_with(b"application/json")) {
+        return read_api_answer(resp, request_id, app, cancel_rx).await;
+    }
     let mut stream = resp.bytes_stream();
     let mut buffer = String::new();
     let mut full_text = String::new();
@@ -2391,7 +2401,7 @@ async fn stream_openai_vision(
 
     let body = json!({
         "model": cfg.openai.model,
-        "stream": true,
+        "stream": !cfg.nonstream,
         "messages": [{
             "role": "user",
             "content": [
@@ -2403,7 +2413,7 @@ async fn stream_openai_vision(
 
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
+    headers.insert(ACCEPT, HeaderValue::from_static(if cfg.nonstream {"application/json"} else {"text/event-stream"}));
     if !cfg.openai.api_key.trim().is_empty() {
         if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", cfg.openai.api_key.trim())) {
             headers.insert(AUTHORIZATION, v);
@@ -2417,11 +2427,11 @@ async fn stream_openai_vision(
         }
     };
     if !resp.status().is_success() {
-        let st = resp.status();
-        let txt = resp.text().await.unwrap_or_default();
-        return Err(DoubaoStreamErr::Transport(format!("API 返回 {}: {}", st, &txt[..txt.len().min(200)])));
+        return Err(DoubaoStreamErr::Transport(format!("API 返回 {}", resp.status())));
     }
-
+    if cfg.nonstream || resp.headers().get(CONTENT_TYPE).is_some_and(|v|v.as_bytes().starts_with(b"application/json")) {
+        return read_api_answer(resp, request_id, app, cancel_rx).await;
+    }
     let mut stream = resp.bytes_stream();
     let mut buffer = String::new();
     let mut full_text = String::new();

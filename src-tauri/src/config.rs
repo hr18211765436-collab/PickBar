@@ -69,6 +69,10 @@ fn default_tts_voice() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
+    #[serde(skip)]
+    pub nonstream:bool,
+    #[serde(skip)]
+    pub thinking:bool,
     #[serde(default)]
     pub center: crate::center::Center,
     pub enabled: bool,
@@ -94,7 +98,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            center: Default::default(),
+            nonstream:false,thinking:false,center: Default::default(),
             enabled: true,
             backend: BackendKind::Doubao,
             doubao_transport: DoubaoTransport::Auto,
@@ -208,16 +212,14 @@ fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn load_config(app: &AppHandle) -> AppConfig {
-    let Ok(dir) = config_dir(app) else {
-        return AppConfig::default();
+pub fn load_config(app: &AppHandle) -> Result<AppConfig,String> {
+    let path=config_dir(app)?.join("config.json");
+    let mut cfg=match fs::read_to_string(&path){
+        Ok(raw)=>serde_json::from_str::<AppConfig>(&raw).map_err(|_|"配置文件格式异常，已保留原文件")?,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>AppConfig::default(),
+        Err(e)=>return Err(e.to_string())
     };
-    let path = dir.join("config.json");
-    let mut cfg = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
-        .unwrap_or_default();
-
+    let migrated=cfg.migrate_models()?;
     // The ordered action list is user-managed, including an intentionally empty list.
     // Keep a user's preference for either legacy entry, without duplicate toolbar slots.
     let mut seen_ask = false;
@@ -226,14 +228,17 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         *item = "ask".into();
         !std::mem::replace(&mut seen_ask, true)
     });
-    cfg
+    if migrated {save_config(app,&cfg)?;}
+    Ok(cfg)
 }
 
 pub fn save_config(app: &AppHandle, cfg: &AppConfig) -> Result<(), String> {
     let dir = config_dir(app)?;
     let path = dir.join("config.json");
     let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    let staging=dir.join(format!("config-{}.tmp",uuid::Uuid::new_v4()));
+    fs::write(&staging, json).map_err(|e| e.to_string())?;
+    fs::rename(staging,path).map_err(|e|e.to_string())
 }
 
 pub fn load_doubao_session(app: &AppHandle) -> DoubaoSession {

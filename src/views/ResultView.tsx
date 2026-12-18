@@ -114,7 +114,7 @@ export function ResultView(){
   void invoke<string>('get_effective_theme').then(applyResolvedTheme)
   function configure(cfg:AppConfig){
    setSettings(cfg)
-   setBackend(old=>choices(cfg).some(m=>m.id===old)?old:'')
+
    setEnabled(cfg.enabledActions);config.current=cfg;refreshConversations()
   }
   void invoke<AppConfig>('get_config').then(configure)
@@ -328,6 +328,7 @@ export function ResultView(){
             >
               <div>{errorInfo.message}</div>
               <div className="error-actions">
+                <button className="btn btn-sm" onClick={()=>document.querySelector<HTMLButtonElement>('.picker.model>button')?.click()}>切换模型</button>
                 {(errorInfo.code === 'not_logged_in' || errorInfo.code === 'auth_expired') && (
                   <button
                     type="button"

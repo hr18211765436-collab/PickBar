@@ -7,8 +7,15 @@ export interface OpenAiConfig {
   model: string
 }
 
-export type Profile = {id:string;name:string;vision:boolean;api:OpenAiConfig}
+export type Account={id:string;provider:string;baseUrl:string;hasKey:boolean;key?:string}
+export type Probe={ok:boolean;msg:string;ms:number;at:number}
+export type Profile = {account:string;thinking:boolean;nonstream:boolean;id:string;name:string;vision:boolean;api:OpenAiConfig}
 export type Center = {
+  unified:boolean
+  order:string[]
+  disabled:string[]
+  accounts:Account[]
+  probes:Record<string,Probe>
   selectionLayout?:string[]
   captureLayout?:string[]
   captureActions?:string[]|null

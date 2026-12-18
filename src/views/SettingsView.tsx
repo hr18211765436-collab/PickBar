@@ -2,15 +2,15 @@ import { useEffect, useState, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
-  History, MousePointer2, UserRound, Activity,
+  History, MousePointer2, Activity,
   BookMarked,
   CheckCircle2,
   ClipboardCopy,
   Copy,
-  Cpu,
+
   Download,
   ExternalLink,
-  KeyRound,
+
   Loader2,
   LogOut,
   Plus,
@@ -29,6 +29,7 @@ import {
   X
 } from 'lucide-react'
 import {ToolbarSettings} from '../components/ToolbarSettings'
+import {ModelManager} from '../components/ModelManager'
 import {SettingsCenter} from '../components/SettingsCenter'
 import {initialCenter} from '../lib/models'
 import '../styles/center.css'
@@ -48,29 +49,6 @@ import {
   applyResolvedTheme
 } from '../types'
 
-const OPENAI_PRESETS = [
-  {
-    name: '火山方舟 (豆包 API)',
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    model: 'doubao-seed-1-6-flash-250615'
-  },
-  {
-    name: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat'
-  },
-  {
-    name: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o-mini'
-  },
-  {
-    name: '本地 Ollama',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'qwen2.5:7b'
-  }
-]
-
 const COMMON_EXCLUDED_PRESETS = [
   'Photoshop.exe',
   'WindowsTerminal.exe',
@@ -83,16 +61,14 @@ const COMMON_EXCLUDED_PRESETS = [
 export function SettingsView() {
   const [activeTab,setActiveTab]=useState('models')
   const pending=useRef(0)
-  const [api,setApi]=useState(false)
+
   const tabs=[
     ['models','模型管理',Sparkles],['words','划词工具',MousePointer2],['capture','截图工具',ScanText],
-    ['account','账号与接口',UserRound],['general','通用设置',Sliders],['exclude','应用黑名单',ShieldBan],
+    ['general','通用设置',Sliders],['exclude','应用黑名单',ShieldBan],
     ['data','历史与数据',History],['history','查词与生词本',BookMarked],['diag','诊断与版本',Stethoscope]
   ] as const
-  function go(id:string){
-    setApi(id==='api')
-    setActiveTab(id==='api'?'account':id)
-  }
+  const go=setActiveTab
+  const accountDialog=useRef<HTMLDialogElement>(null)
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [doubao, setDoubao] = useState<DoubaoStatus | null>(null)
   const [platform, setPlatform] = useState<PlatformInfo | null>(null)
@@ -146,6 +122,10 @@ export function SettingsView() {
     })
     const unQr = listen<QrLoginEvent>('doubao:qr-update', (ev) => {
       setQrState(ev.payload)
+      if(ev.payload.stage!=='idle'&&ev.payload.stage!=='success'){
+        setActiveTab('models')
+        requestAnimationFrame(()=>accountDialog.current?.showModal())
+      }
       if (ev.payload.stage === 'success') {
         setProbeResult({ ok: true, msg: ev.payload.hint })
         setTimeout(() => {
@@ -167,6 +147,12 @@ export function SettingsView() {
     void loadHistory(historyQuery, starredOnly)
   }, [historyQuery, starredOnly])
 
+  const saveModels=async(next:AppConfig)=>{
+    const saved=await invoke<AppConfig>('update_config',{next})
+    setConfig(saved)
+    setSavingMsg('已保存')
+    setTimeout(()=>setSavingMsg(''),1200)
+  }
   const patchConfig = async (next: AppConfig) => {
     setConfig(next)
     pending.current++
@@ -183,20 +169,6 @@ export function SettingsView() {
     }
   }
 
-  const updateAddress=(baseUrl:string,model=config?.openai.model||'')=>{
-    if(!config)return
-    const old=config.openai
-    let apiKey=old.apiKey
-    if(apiKey&&baseUrl!==old.baseUrl){
-      let same=false
-      try{same=new URL(old.baseUrl).origin===new URL(baseUrl).origin}catch{}
-      if(!same){
-        if(!confirm('更换服务地址需要清除旧接口密钥，继续吗？'))return
-        apiKey=''
-      }
-    }
-    void patchConfig({...config,openai:{baseUrl,model,apiKey}})
-  }
   const addExcludedApp = (rawName: string) => {
     if (!config) return
     const name = rawName.trim()
@@ -217,18 +189,27 @@ export function SettingsView() {
     })
   }
 
+  const latestConfig=useRef(config)
+  latestConfig.current=config
   const handleProbe = async () => {
+    const start=Date.now()
+    let ok=false
     setProbing(true)
     setProbeResult(null)
     try {
       const msg = await invoke<string>('test_doubao_connection')
+      ok=true
       setProbeResult({ ok: true, msg })
     } catch (err) {
       setProbeResult({ ok: false, msg: String(err) })
+
     } finally {
       setProbing(false)
       invoke<DoubaoStatus>('get_doubao_status').then(setDoubao)
     }
+    const next=latestConfig.current
+    const status={ok,msg:ok?'连接成功':'豆包连接失败，请检查登录状态和网络',ms:Date.now()-start,at:Date.now()}
+    if(next)await saveModels({...next,center:{...next.center,probes:{...next.center.probes,doubao:status}}})
   }
 
   const handleLogout = async () => {
@@ -303,10 +284,11 @@ export function SettingsView() {
       <div className="sc-layout">
        <nav>{tabs.map(([id,name,Icon])=><button key={id} title={name} aria-label={name} aria-current={activeTab===id?'page':undefined} onClick={()=>go(id)}><Icon size={17}/><span>{name}</span></button>)}</nav>
        <main className="settings-scroll" key={activeTab}>
-        {activeTab!=='capture'&&<h2>{tabs.find(t=>t[0]===activeTab)?.[1]}</h2>}
+        {activeTab!=='capture'&&activeTab!=='models'&&<h2>{tabs.find(t=>t[0]===activeTab)?.[1]}</h2>}
         {activeTab!=='history'?<>
         {(activeTab==='words'||activeTab==='capture')&&<ToolbarSettings capture={activeTab==='capture'} config={config} save={patchConfig}/>}
-        <SettingsCenter page={activeTab} cfg={config} go={go} save={patchConfig}/>
+        {activeTab==='models'?<ModelManager cfg={config} save={saveModels} loggedIn={!!doubao?.loggedIn}
+          openAccount={()=>accountDialog.current?.showModal()} probe={handleProbe}/>:<SettingsCenter page={activeTab} cfg={config} save={patchConfig}/>}
           {platform?.os === 'macos' && !platform.accessibilityTrusted && (
             <div className="notice-banner">
               <strong>macOS 权限提示：</strong>请前往「系统设置 → 隐私与安全性 → 辅助功能」勾选{' '}
@@ -314,43 +296,8 @@ export function SettingsView() {
             </div>
           )}
 
-          {activeTab==='account'&&<>
-          <section className="card">
-            <div className="card-title-row">
-              <div className="card-title">
-                <Cpu size={15} />
-                服务配置
-              </div>
-              {!api && (
-                <span className={`pill-badge ${doubao?.loggedIn ? 'ok' : 'warn'}`}>
-                  {doubao?.loggedIn
-                    ? doubao.workerWindowAlive
-                      ? '已登录 · 按需通道热态'
-                      : '已登录 · 0 后台浏览器'
-                    : '未登录豆包'}
-                </span>
-              )}
-            </div>
-
-            <div className="field-desc">此处管理登录和接口参数。默认模型请在「模型管理」中选择。</div>
-            <div className="segment">
-              <button
-                type="button"
-                className={`segment-btn ${!api ? 'active' : ''}`}
-                onClick={() => setApi(false)}
-              >
-                豆包账号扫码（免 API Key）
-              </button>
-              <button
-                type="button"
-                className={`segment-btn ${api ? 'active' : ''}`}
-                onClick={() => setApi(true)}
-              >
-                自定义 OpenAI 兼容 API
-              </button>
-            </div>
-
-            {!api ? (
+          {activeTab==='models'&&<dialog className="sc-dialog account-dialog" ref={accountDialog}>
+            <div className="sc-row"><h3>豆包 · {doubao?.loggedIn?'已登录':'未登录'}</h3><button title="关闭" className="icon-btn" onClick={()=>accountDialog.current?.close()}><X size={16}/></button></div>
               <div className="doubao-box">
                 <div className="status-line">
                   {doubao?.loggedIn ? (
@@ -403,7 +350,7 @@ export function SettingsView() {
                         type="button"
                         className="btn"
                         disabled={probing}
-                        onClick={() => void handleProbe()}
+                        onClick={() => void handleProbe().catch(()=>{})}
                       >
                         <Activity size={14} />
                         {probing ? '测活中…' : '测活验证'}
@@ -512,73 +459,7 @@ export function SettingsView() {
                   </select>
                 </div>
               </div>
-            ) : (
-              <div className="form-stack">
-                <label><input type="checkbox" checked={config.center.legacyVision!==false} onChange={e=>void patchConfig({...config,center:{...config.center,legacyVision:e.target.checked}})}/> 支持图片输入</label>
-                <div className="action-chips">
-                  {OPENAI_PRESETS.map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      className={`chip ${config.openai.baseUrl === p.baseUrl ? 'active' : ''}`}
-                      onClick={() =>
-                        updateAddress(p.baseUrl,p.model)
-                      }
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-                <div className="form-item">
-                  <label>Base URL</label>
-                  <input
-                    type="text"
-                    className="text-input"
-                    value={config.openai.baseUrl}
-                    onChange={(e) =>
-                      updateAddress(e.target.value)
-                    }
-                    placeholder="https://ark.cn-beijing.volces.com/api/v3"
-                  />
-                </div>
-                <div className="form-item">
-                  <label>
-                    <KeyRound size={11} style={{ display: 'inline', marginRight: 4 }} />
-                    API Key
-                  </label>
-                  <input
-                    type="password"
-                    className="text-input"
-                    value={config.openai.apiKey}
-                    onChange={(e) =>
-                      void patchConfig({
-                        ...config,
-                        openai: { ...config.openai, apiKey: e.target.value }
-                      })
-                    }
-                    placeholder="sk-..."
-                  />
-                </div>
-                <div className="form-item">
-                  <label>模型名称</label>
-                  <input
-                    type="text"
-                    className="text-input"
-                    value={config.openai.model}
-                    onChange={(e) =>
-                      void patchConfig({
-                        ...config,
-                        openai: { ...config.openai, model: e.target.value }
-                      })
-                    }
-                    placeholder="doubao-seed-1-6-flash-250615"
-                  />
-                </div>
-              </div>
-            )}
-          </section>
-
-          </>}
+          </dialog>}
           {activeTab==='general'&&<>
           <section className="card">
             <div className="card-title-row">

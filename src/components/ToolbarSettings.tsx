@@ -30,7 +30,7 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
   return <span className="tool-options">
    <select aria-label={name} title={invalid?'当前任务无法发送，请选择可用模型':'当前使用 '+model?.label}
     value={invalid?'':model.id} onChange={e=>void save({...config,center:{...c,routes:{...c.routes,[key]:e.target.value===defaultId?'':e.target.value}}})}>
-    {invalid&&<option value="" hidden disabled>{capture?'请选择图片模型':'请选择模型'}</option>}
+    {invalid&&<option value="" hidden disabled>{!model?(c.disabled?.includes(resolveModel(config,key))?'模型已停用':'模型已删除'):capture?'请选择图片模型':'请选择模型'}</option>}
     {models.map(m=><option key={m.id} value={m.id} disabled={capture&&!m.vision}>{m.label}{m.id===defaultId?'（默认）':''}</option>)}
    </select>
    <button className={'btn btn-sm'+(c.prompts[key]?' configured':'')} title={name+'提示词'} onClick={()=>editPrompt(key)}>提示词</button>
