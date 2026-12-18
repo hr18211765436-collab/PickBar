@@ -1,517 +1,203 @@
-import { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import {useEffect,useRef,useState} from 'react'
+import {invoke} from '@tauri-apps/api/core'
+import {listen} from '@tauri-apps/api/event'
 import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Copy,
-  Image as ImageIcon,
-  Loader2,
-  Pin,
-  QrCode,
-  Replace,
-  RotateCcw,
-  ScanText,
-  Send,
-
-  Settings,
-  ShieldAlert,
-  Star,
-  Volume2,
-  VolumeX,
-  X
+  Check,Clock,Copy,Languages,Loader2,MoreHorizontal,Pin,QrCode,Replace,
+  RotateCcw,Settings,ShieldAlert,Star,Volume2,VolumeX,X
 } from 'lucide-react'
-import { Composer, Turn, AskRef } from '../components/Composer'
-import { SimpleMarkdown } from '../lib/markdown'
-import { speakText, stopSpeaking } from '../lib/speech'
-import {
-  HistoryItem,
-  ResultOpenPayload,
-  StreamEventPayload,
-  TARGET_LANGUAGES,
-  applyResolvedTheme
-} from '../types'
+import {Composer,AskRef,combine,imageTasks,textTasks} from '../components/Composer'
+import {SimpleMarkdown} from '../lib/markdown'
+import {speakText,stopSpeaking} from '../lib/speech'
+import {AppConfig,BackendKind,HistoryItem,ResultOpenPayload,StreamEventPayload,TARGET_LANGUAGES,applyResolvedTheme} from '../types'
 
-const TEXT_TABS = [
-  { id: 'translate', label: '翻译' },
-  { id: 'explain', label: '解释' },
-  { id: 'summarize', label: '总结' },
-  { id: 'search', label: '搜索' },
-  { id: 'polish', label: '润色' }
-]
-
-const VISION_TABS = [
-  { id: 'ocr_translate', label: '识图翻译' },
-  { id: 'ocr_extract', label: '提取文字' },
-  { id: 'ocr_explain', label: '解释图片' }
-]
-
-const CHANNEL_LABEL: Record<string, string> = {
-  doubao_http: '豆包直连流式 · 0 后台浏览器',
-  doubao_vision: '豆包原生识图 · 0 后台浏览器',
-  doubao_webview: '豆包按需通道 · 闲置 90s 释放',
-  cache: '本地热词缓存 · 0ms 秒出',
-  history: '本地查词历史',
-  openai: '自定义 OpenAI API',
-  doubao: '豆包账号'
+const labels:Record<string,string>={...textTasks,...imageTasks}
+const channels:Record<string,string>={
+ doubao_http:'豆包直连',doubao_vision:'豆包识图',doubao_webview:'豆包网页通道',
+ cache:'本地缓存',history:'查词历史',openai:'自定义兼容 API',doubao:'豆包'
 }
-
-export function ResultView() {
-  const [session, setSession] = useState<ResultOpenPayload | null>(null)
-  const [inputDraft, setInputDraft] = useState('')
-  const [content, setContent] = useState('')
-  const [statusHint, setStatusHint] = useState('')
-  const [streaming, setStreaming] = useState(false)
-  const [channel, setChannel] = useState('')
-  const [conversationId, setConversationId] = useState<string | null>(null)
-  const [speakingTarget, setSpeakingTarget] = useState<'source' | 'result' | null>(null)
-  const [speakingLoading, setSpeakingLoading] = useState<'source' | 'result' | null>(null)
-  const [errorInfo, setErrorInfo] = useState<{ code: string; message: string } | null>(null)
-  const [pinned, setPinned] = useState(false)
-  const [sourceExpanded, setSourceExpanded] = useState(false)
-  const [thumbExpanded, setThumbExpanded] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [refs,setRefs]=useState<AskRef[]>([])
-  const [turns,setTurns]=useState<Turn[]>([])
-  const [question,setQuestion]=useState('')
-
-  // Inline quick history drawer
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
-
-  const activeReqRef = useRef<string>('')
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
-
-  useEffect(()=>{
-    const unlisten=listen<AskRef>('ask:add',({payload})=>{
-      setHistoryOpen(false)
-      setRefs(current=>[...current,payload])
-      const empty:ResultOpenPayload={
-        requestId:crypto.randomUUID(),action:'ask',mode:'text',text:'',
-        targetLang:'zh',editable:false,isWord:false
-      }
-      setSession(old=>!old||(old.mode==='input'&&!old.text)?empty:old)
-    })
-    return ()=>{void unlisten.then(f=>f())}
-  },[])
-
-  const refreshHistory = async () => {
-    const items = await invoke<HistoryItem[]>('list_history', { limit: 30 })
-    setHistoryItems(items)
+type Turn={id:string;question:string;answer:string;action:string;lang:string;channel:string}
+const translation=(task:string)=>task==='translate'||task==='ocr_translate'
+function sourceLang(text:string){
+ if(/[ぁ-ヿ]/.test(text))return '日语'
+ if(/[가-힣]/.test(text))return '韩语'
+ if(/[\u4e00-\u9fff]/.test(text))return '中文'
+ if(/^[\x00-\x7F]+$/.test(text)&&/[a-z]/i.test(text))return '英语'
+ return '自动检测'
+}
+function initialRefs(s:ResultOpenPayload):AskRef[]{
+ if(s.imageDataUrl)return [{kind:'image',value:s.imageDataUrl}]
+ return s.text?[{kind:'text',value:s.text}]:[]
+}
+export function ResultView(){
+ const [session,setSession]=useState<ResultOpenPayload|null>(null)
+ const [refs,setRefs]=useState<AskRef[]>([])
+ const [turns,setTurns]=useState<Turn[]>([])
+ const [active,setActive]=useState('')
+ const current=useRef('')
+ const [status,setStatus]=useState('')
+ const [errorInfo,setErrorInfo]=useState<{code:string;message:string;id?:string}|null>(null)
+ const [historyOpen,setHistoryOpen]=useState(false)
+ const [historyItems,setHistoryItems]=useState<HistoryItem[]>([])
+ const [pinned,setPinned]=useState(false)
+ const [copied,setCopied]=useState('')
+ const [more,setMore]=useState('')
+ const [speaking,setSpeaking]=useState('')
+ const [backend,setBackend]=useState<BackendKind>('doubao')
+ const config=useRef<AppConfig>()
+ const previous=useRef<BackendKind>()
+ const [model,setModel]=useState('自定义 API')
+ const body=useRef<HTMLDivElement>(null)
+ const streaming=!!active
+ const lookup=session?.mode==='input'&&!turns.length&&!refs.length
+ const refreshHistory=async()=>setHistoryItems(await invoke<HistoryItem[]>('list_history',{limit:30}))
+ function track(id:string){current.current=id;setActive(id);setStatus('')}
+ function stop(){
+  track('')
+  void invoke('cancel_ai_stream')
+ }
+ function speak(id:string,text:string){
+  stopSpeaking()
+  if(speaking===id){setSpeaking('');return}
+  setSpeaking(id)
+  speakText(text,{onEnd:()=>setSpeaking('')})
+ }
+ function open(s:ResultOpenPayload|null,history?:HistoryItem){
+  stopSpeaking();setSpeaking('');setHistoryOpen(false);setErrorInfo(null);setMore('')
+  setRefs(s?initialRefs(s):[])
+  // Raw content belongs only to removable reference cards.
+  setSession(s?{...s,text:'',imageDataUrl:null}:null)
+  const initial=s&&s.action!=='ask'&&(s.mode!=='input'||s.text)
+  setTurns(initial?[{id:s.requestId,question:'',answer:history?.resultText||'',action:s.action,
+    lang:s.targetLang,channel:history?'history':''}]:[])
+  track(initial&&!history?s.requestId:'')
+  setBackend(config.current?.backend||'doubao')
+  previous.current=undefined
+  if(!s)setPinned(false)
+ }
+ useEffect(()=>{
+  document.body.className='view-transparent'
+  void invoke<string>('get_effective_theme').then(applyResolvedTheme)
+  function configure(cfg:AppConfig){
+   if(!config.current||config.current.backend!==cfg.backend)setBackend(cfg.backend)
+   config.current=cfg;setModel(cfg.openai.model||'自定义 API')
   }
-
-  useEffect(() => {
-    document.body.className = 'view-transparent'
-    invoke<string>('get_effective_theme').then(applyResolvedTheme)
-
-    const unTheme = listen<string>('theme:resolved', (ev) => applyResolvedTheme(ev.payload))
-    const unOpen = listen<ResultOpenPayload>('result:open', (ev) => {
-      activeReqRef.current = ev.payload.requestId
-      stopSpeaking()
-      setSpeakingTarget(null)
-      setSpeakingLoading(null)
-      setRefs([]);setSession(ev.payload)
-      setHistoryOpen(false)
-      setContent('')
-      setStatusHint('')
-      setErrorInfo(null)
-      setSourceExpanded(false)
-      setThumbExpanded(false)
-      setTurns([]);setQuestion('');setChannel('');setConversationId(null)
-
-      const isEmptyQuickInput = ev.payload.mode === 'input' && !ev.payload.text.trim()
-      setStreaming(!isEmptyQuickInput && ev.payload.action!=='ask')
-      if (ev.payload.mode === 'input') {
-        setInputDraft(ev.payload.text || '')
-        if (isEmptyQuickInput) {
-          setTimeout(() => inputRef.current?.focus(), 40)
-        }
-      }
-    })
-
-    const unReset = listen('ask:reset', () => {
-      activeReqRef.current='';setRefs([]);setSession(null);setTurns([]);setQuestion('')
-      setStreaming(false);setContent('');setPinned(false);setHistoryOpen(false);setErrorInfo(null)
-    })
-    const unStream = listen<StreamEventPayload>('ai:stream', (ev) => {
-      const p = ev.payload
-      if (p.requestId !== activeReqRef.current) return
-
-      if (p.channel) setChannel(p.channel)
-      if (p.kind === 'start') {
-        setStreaming(true)
-        setErrorInfo(null)
-      } else if (p.kind === 'status' && p.text) {
-        setStatusHint(p.text)
-      } else if (p.kind === 'delta' && p.text) {
-        setStatusHint('')
-        setContent((prev) => prev + p.text)
-      } else if (p.kind === 'done') {
-        setStreaming(false)
-        setStatusHint('')
-        if (p.conversationId) setConversationId(p.conversationId)
-      } else if (p.kind === 'error') {
-        setStreaming(false)
-        setStatusHint('')
-        setErrorInfo({
-          code: p.errorCode || 'api_error',
-          message: p.error || '请求失败'
-        })
-      }
-    })
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (historyOpen) {
-          setHistoryOpen(false)
-          return
-        }
-        stopSpeaking()
-        setSpeakingTarget(null)
-        setSpeakingLoading(null)
-        void invoke('hide_result_window')
-      }
-    }
-    window.addEventListener('keydown', onKey)
-
-    return () => {
-      unTheme.then((f) => f())
-      unReset.then(f=>f())
-      unOpen.then((f) => f())
-      unStream.then((f) => f())
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [historyOpen])
-
-  useEffect(() => {
-    if (streaming && bodyRef.current) {
-      bodyRef.current.scrollTop = bodyRef.current.scrollHeight
-    }
-  }, [content, streaming])
-
-  const isVision = session?.mode === 'vision'
-  const isInput = session?.mode === 'input'
-  const tabs = isVision ? VISION_TABS : TEXT_TABS
-  const showLangSelect = session?.action === 'translate' || session?.action === 'ocr_translate'
-
-  const rerun = async (overrides?: {
-    action?: string
-    text?: string
-    targetLang?: string
-    followup?: string
-    bypassCache?: boolean
-  }) => {
-    if (!session) return
-    const nextAction = overrides?.action ?? session.action
-    const nextLang = overrides?.targetLang ?? session.targetLang
-    const isFollowup = Boolean(overrides?.followup)
-    if (!isFollowup) {
-      setConversationId(null)
-    }
-
-    if (session.mode === 'vision') {
-      await invoke('rerun_vision_action', {
-        action: nextAction,
-        targetLang: nextLang,
-        followup: overrides?.followup ?? null,
-        conversationId: isFollowup ? conversationId : null
-      })
-      return
-    }
-
-    const queryText = (overrides?.text ?? (isInput ? inputDraft : session.text)).trim()
-    if (!queryText) {
-      setSession({ ...session, action: nextAction, targetLang: nextLang })
-      inputRef.current?.focus()
-      return
-    }
-
-    await invoke('trigger_toolbar_action', {
-      req: {
-        action: nextAction,
-        text: queryText,
-        targetLang: nextLang,
-        followup: overrides?.followup,
-        conversationId: isFollowup ? conversationId : null,
-        bypassCache: overrides?.bypassCache ?? false,
-        editable: session.editable,
-        mode: isInput ? 'input' : 'text'
-      }
-    })
-  }
-
-  const toggleSpeak = (target: 'source' | 'result', text: string) => {
-    if (!text.trim()) return
-    if (speakingTarget === target || speakingLoading === target) {
-      stopSpeaking()
-      setSpeakingTarget(null)
-      setSpeakingLoading(null)
-      return
-    }
-    speakText(text, {
-      onLoading: () => {
-        setSpeakingTarget(null)
-        setSpeakingLoading(target)
-      },
-      onStart: () => {
-        setSpeakingLoading((prev) => (prev === target ? null : prev))
-        setSpeakingTarget(target)
-      },
-      onEnd: () => {
-        setSpeakingLoading((prev) => (prev === target ? null : prev))
-        setSpeakingTarget((prev) => (prev === target ? null : prev))
-      }
-    })
-  }
-
-  const togglePin = async () => {
-    const next = !pinned
-    setPinned(next)
-    await invoke('set_result_pinned', { pinned: next })
-  }
-
-  const handleCopy = async () => {
-    if (!content.trim()) return
-    await invoke('copy_text', { text: content.trim() })
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1400)
-  }
-
-  const handleReplace = async () => {
-    if (!content.trim()) return
-    await invoke('replace_selection_text', { text: content.trim() })
-  }
-
-  const openHistoryDrawer = async () => {
-    const next = !historyOpen
-    setHistoryOpen(next)
-    if (next) {
-      await refreshHistory()
-    }
-  }
-
-  const loadFromHistory = (item: HistoryItem) => {
-    stopSpeaking()
-    setSpeakingTarget(null)
-    setSpeakingLoading(null)
-    activeReqRef.current = `hist_${item.id}`
+  void invoke<AppConfig>('get_config').then(configure)
+  const listeners=[
+   listen<string>('theme:resolved',e=>applyResolvedTheme(e.payload)),
+   listen<AppConfig>('config:changed',e=>configure(e.payload)),
+   listen<ResultOpenPayload>('result:open',e=>open(e.payload)),
+   listen('ask:reset',()=>open(null)),
+   listen<AskRef>('ask:add',({payload})=>{
     setHistoryOpen(false)
-    setStreaming(false)
-    setErrorInfo(null)
-    setChannel('history')
-    setRefs([]);setTurns([]);setQuestion('')
-    setSession({
-      requestId: `hist_${item.id}`,
-      mode: 'text',
-      action: item.action.startsWith('ocr_') ? 'translate' : item.action,
-      text: item.sourceText,
-      targetLang: item.targetLang || 'zh',
-      editable: false,
-      isWord: false,
-      imageDataUrl: null
-    })
-    setContent(item.resultText)
+    setRefs(old=>[...old,payload])
+    setSession(old=>old??{requestId:crypto.randomUUID(),action:'ask',mode:'text',text:'',targetLang:'zh',editable:false,isWord:false})
+   }),
+   listen<StreamEventPayload>('ai:stream',({payload:p})=>{
+    if(!current.current||p.requestId!==current.current)return
+    if(p.channel||p.kind==='delta'){
+     setTurns(old=>old.map(t=>t.id===p.requestId?{...t,channel:p.channel||t.channel,
+       answer:t.answer+(p.kind==='delta'?p.text||'':'')}:t))
+    }
+    if(p.kind==='status')setStatus(p.text||'')
+    if(p.kind==='delta')setStatus('')
+    if(p.kind==='done'||p.kind==='error')track('')
+    if(p.kind==='error')setErrorInfo({code:p.errorCode||'api_error',message:p.error||'请求失败',id:p.requestId})
+   })
+  ]
+  return ()=>listeners.forEach(l=>void l.then(remove=>remove()))
+ },[])
+ useEffect(()=>{
+  const escape=(e:KeyboardEvent)=>{
+   if(e.key!=='Escape')return
+   if(more)setMore('')
+   else if(historyOpen)setHistoryOpen(false)
+   else {stopSpeaking();void invoke('hide_result_window')}
   }
-
-  const renderSpeakIcon = (target: 'source' | 'result', size: number) => {
-    if (speakingLoading === target) return <Loader2 size={size} className="spin" />
-    if (speakingTarget === target) return <VolumeX size={size} />
-    return <Volume2 size={size} />
+  window.addEventListener('keydown',escape)
+  return ()=>window.removeEventListener('keydown',escape)
+ },[historyOpen,more])
+ useEffect(()=>{
+  if(active&&active===turns.at(-1)?.id&&body.current)body.current.scrollTop=body.current.scrollHeight
+ },[turns,active])
+ const loadFromHistory=(item:HistoryItem)=>{
+  if(current.current)stop()
+  open({requestId:crypto.randomUUID(),mode:'text',action:item.action,text:item.sourceText,
+   targetLang:item.targetLang||'zh',editable:false,isWord:false},item)
+ }
+ async function send(action:string,draft:string,index=turns.length,language?:string):Promise<boolean>{
+  if(current.current)return false
+  const chat=action==='ask'
+  const images=refs.filter(r=>r.kind==='image').map(r=>r.value)
+  const texts=refs.filter(r=>r.kind==='text').map(r=>r.value)
+  if(!chat&&!refs.length&&draft)texts.push(draft)
+  if(chat&&!draft.trim())return false
+  if(!chat&&(!texts.length&&!images.length||action.startsWith('ocr_')!==!!images.length)){
+   setErrorInfo({code:'reference',message:'引用已改变，请从 ＋ 菜单选择适合当前材料的操作。'})
+   return false
   }
-
-  return (
-    <div className="result-shell">
-      <div className="result-card">
-        {/* Draggable compact top bar */}
-        <div className="result-header" data-tauri-drag-region>
-          <div className="result-tabs">
-            {session?.action==='ask'?<strong data-tauri-drag-region>即问</strong>:tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`result-tab ${session?.action === t.id ? 'active' : ''}`}
-                onClick={() => void rerun({ action: t.id })}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="result-tools">
-            {showLangSelect && session && (
-              <select
-                className="lang-select"
-                value={session.targetLang}
-                onChange={(e) => void rerun({ targetLang: e.target.value })}
-                title="切换目标语言"
-              >
-                {TARGET_LANGUAGES.filter((l) => l.code !== 'auto').map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {isVision && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => void invoke('start_screen_capture', { hideSettings: false })}
-                title="重新框选截图"
-              >
-                <ScanText size={14} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              className={`icon-btn ${historyOpen ? 'active' : ''}`}
-              onClick={() => void openHistoryDrawer()}
-              title="最近查词历史与收藏"
-            >
-              <Clock size={14} />
-            </button>
-
-            <button
-              type="button"
-              className={`icon-btn ${pinned ? 'active' : ''}`}
-              onClick={() => void togglePin()}
-              title={pinned ? '取消固定窗口' : '固定窗口（点击外部不关闭）'}
-            >
-              <Pin size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => {
-                stopSpeaking()
-                setSpeakingTarget(null)
-                setSpeakingLoading(null)
-                void invoke('hide_result_window')
-              }}
-              title="关闭 (Esc)"
-            >
-              <X size={15} />
-            </button>
-          </div>
-        </div>
-
-        {/* Standalone Quick Input textarea (Alt+Q) */}
-        {isInput && !historyOpen && (
-          <div className="quick-input-wrap">
-            <textarea
-              ref={inputRef}
-              className="quick-input-box"
-              rows={2}
-              placeholder="输入或粘贴中英文单词、段落… 按 Enter 立即翻译/解析，Shift+Enter 换行"
-              value={inputDraft}
-              onChange={(e) => setInputDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void rerun({ text: inputDraft })
-                }
-              }}
-            />
-            <div className="quick-input-actions">
-              {inputDraft.trim() && (
-                <button
-                  type="button"
-                  className={`icon-btn ${speakingTarget === 'source' || speakingLoading === 'source' ? 'active' : ''}`}
-                  onClick={() => toggleSpeak('source', inputDraft)}
-                  title="豆包语音朗读输入内容"
-                >
-                  {renderSpeakIcon('source', 13)}
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={!inputDraft.trim() || streaming}
-                onClick={() => void rerun({ text: inputDraft })}
-              >
-                <Send size={12} />
-                发送
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Vision thumbnail bar when in screenshot OCR mode */}
-        {isVision && !historyOpen && session?.imageDataUrl && (
-          <div className={`vision-thumb-strip ${thumbExpanded ? 'expanded' : ''}`}>
-            <div className="vision-thumb-row" onClick={() => setThumbExpanded((v) => !v)}>
-              <img src={session.imageDataUrl} alt="已框选截图" className="vision-thumb-img" />
-              <span className="vision-thumb-label">
-                <ImageIcon size={12} />
-                {thumbExpanded ? '点击收起截图预览' : '已框选截图 · 点击展开大图'}
-              </span>
-              <span className="icon-btn" aria-hidden="true">
-                {thumbExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </span>
-            </div>
-            {thumbExpanded && (
-              <div className="vision-thumb-large">
-                <img src={session.imageDataUrl} alt="合成图预览" />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Collapsible source text bar with inline Doubao neural TTS speaker */}
-        {!isVision && !isInput && !historyOpen && session?.text && (
-          <div className={`source-strip ${sourceExpanded ? 'expanded' : ''}`}>
-            <span
-              className="source-text"
-              onClick={() => setSourceExpanded((v) => !v)}
-              title="点击展开或折叠原文"
-            >
-              {session.text}
-            </span>
-            <div className="source-actions">
-              <button
-                type="button"
-                className={`icon-btn ${speakingTarget === 'source' || speakingLoading === 'source' ? 'active' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  toggleSpeak('source', session.text)
-                }}
-                title={
-                  speakingLoading === 'source'
-                    ? '正在合成豆包语音…'
-                    : speakingTarget === 'source'
-                      ? '停止朗读'
-                      : '豆包语音朗读原文 / 单词发音'
-                }
-              >
-                {renderSpeakIcon('source', 14)}
-              </button>
-              {session.text.length > 34 && (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setSourceExpanded((v) => !v)}
-                  title={sourceExpanded ? '折叠原文' : '展开原文'}
-                >
-                  {sourceExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Main body OR inline recent history drawer */}
-        <div className="result-body" ref={bodyRef}>
-          {!historyOpen && turns.map((t,i)=><div key={i}>
-            {t.question&&<div className="ask-question">{t.question}</div>}
-            <SimpleMarkdown content={t.answer}/>
-          </div>)}
-          {!historyOpen&&question&&<div className="ask-question">{question}</div>}
-          {historyOpen ? (
+  if((previous.current||config.current?.backend||'doubao')!==backend&&!confirm('即将把本次材料发送给切换后的服务商，继续吗？'))return false
+  const id=crypto.randomUUID()
+  const lang=language||(config.current?.defaultTargetLang&&config.current.defaultTargetLang!=='auto'
+    ?config.current.defaultTargetLang:!images.length&&sourceLang(texts.join(''))==='中文'?'en':'zh')
+  const turn:Turn={id,action,question:chat?draft:'',answer:'',lang,channel:''}
+  const context=chat?turns.slice(0,index).filter(t=>t.answer).map(t=>'用户：'+(t.question||labels[t.action]||t.action)+'\n助手：'+t.answer):[]
+  const reference=[...texts,...context].join('\n\n')
+  setMore('');setErrorInfo(null);track(id)
+  try{
+   const image=await combine(images)
+   if(current.current!==id)return false
+   if(!chat&&!refs.length&&draft)setRefs([{kind:'text',value:draft}])
+   setTurns(old=>index===old.length?[...old,turn]:old.map((t,i)=>i===index?turn:t))
+   previous.current=backend
+   await invoke('ask_question',{requestId:id,question:turn.question,reference,image,backend,action,targetLang:lang})
+   return true
+  }catch(e){
+   if(current.current===id){track('');setErrorInfo({code:'api_error',message:String(e),id})}
+   return false
+  }
+ }
+ function rerun(i:number,lang?:string){
+  const t=turns[i]
+  if(t)void send(t.action,t.question,i,lang||t.lang)
+ }
+ function renderTurn(t:Turn,i:number){
+  const isTranslation=translation(t.action)
+  const text=refs.find(r=>r.kind==='text')?.value||''
+  return <div className="answer-turn" key={t.id}>
+   {t.question?<div className="ask-question">{t.question}</div>:<div className="task-title">
+    {isTranslation&&<Languages size={15}/>}
+    {labels[t.action]||'即问'}
+    {isTranslation&&<> · {t.action==='ocr_translate'?'自动检测':sourceLang(text)} →
+     <select title="切换目标语言" value={t.lang} disabled={streaming||!refs.length} onChange={e=>rerun(i,e.target.value)}>
+      {TARGET_LANGUAGES.filter(l=>l.code!=='auto').map(l=><option key={l.code} value={l.code}>{l.label}</option>)}
+     </select></>}
+   </div>}
+   {t.answer&&<SimpleMarkdown content={t.answer}/>}
+   {t.id===active?(t.answer?<span className="streaming-dot"/>:<div className="loading-state"><Loader2 size={15} className="spin"/>{status||'正在思考…'}</div>):
+    t.answer&&<div className="answer-tools">
+     <button className="icon-btn" title="复制" onClick={async()=>{await invoke('copy_text',{text:t.answer.trim()});setCopied(t.id);setTimeout(()=>setCopied(''),1200)}}>
+      {copied===t.id?<Check size={15}/>:<Copy size={15}/>}</button>
+     <button className="icon-btn" title="重新生成" disabled={streaming} onClick={()=>rerun(i)}><RotateCcw size={15}/></button>
+     <button className="icon-btn" title={speaking===t.id?'停止朗读':'朗读'} onClick={()=>speak(t.id,t.answer)}>
+      {speaking===t.id?<VolumeX size={16}/>:<Volume2 size={16}/>}</button>
+     {session?.editable&&<button className="icon-btn" title="原位替换" onClick={()=>void invoke('replace_selection_text',{text:t.answer.trim()})}><Replace size={15}/></button>}
+     <button className="icon-btn" title="更多" aria-expanded={more===t.id} onClick={()=>setMore(more===t.id?'':t.id)}><MoreHorizontal size={17}/></button>
+     {more===t.id&&<span className="channel-detail">{channels[t.channel]||t.channel||'渠道未提供'}</span>}
+    </div>}
+  </div>
+ }
+ return <div className="result-shell">
+  <div className="result-card">
+   <div className="result-header" data-tauri-drag-region>
+    <strong data-tauri-drag-region>即问</strong>
+    <div className="result-tools">
+     <button className={historyOpen?'icon-btn active':'icon-btn'} title="最近查词历史与收藏" onClick={()=>{if(!historyOpen)void refreshHistory();setHistoryOpen(!historyOpen)}}><Clock size={14}/></button>
+     <button className={pinned?'icon-btn active':'icon-btn'} title={pinned?'取消固定窗口':'固定窗口'} onClick={()=>{void invoke('set_result_pinned',{pinned:!pinned});setPinned(!pinned)}}><Pin size={14}/></button>
+     <button className="icon-btn" title="关闭 (Esc)" onClick={()=>{stopSpeaking();void invoke('hide_result_window')}}><X size={15}/></button>
+    </div>
+   </div>
+   <div className="result-body" ref={body}>
+    {historyOpen?(
             <div className="history-drawer">
               <div className="history-drawer-head">
                 <span>最近查词与收藏（点击回看）</span>
@@ -551,7 +237,10 @@ export function ResultView() {
                 ))
               )}
             </div>
-          ) : errorInfo ? (
+    ):<>
+     {turns.map(renderTurn)}
+     {!turns.length&&!errorInfo&&<div className="empty-hint">{lookup?'输入单词或段落，按回车翻译。':'输入问题，或粘贴图片后提问。'}</div>}
+     {errorInfo&&(
             <div
               className={`error-box ${
                 errorInfo.code === 'not_logged_in' || errorInfo.code === 'auth_expired' ? 'auth' : ''
@@ -582,7 +271,7 @@ export function ResultView() {
                     打开验证窗
                   </button>
                 )}
-                <button type="button" className="btn btn-sm" disabled={!!question} onClick={() => void rerun()}>
+                <button type="button" className="btn btn-sm" disabled={streaming||!errorInfo.id} onClick={()=>rerun(turns.findIndex(t=>t.id===errorInfo.id))}>
                   <RotateCcw size={12} />
                   重试
                 </button>
@@ -596,92 +285,14 @@ export function ResultView() {
                 </button>
               </div>
             </div>
-          ) : content ? (
-            <div>
-              <SimpleMarkdown content={content} />
-              {streaming && <span className="streaming-dot" />}
-            </div>
-          ) : streaming ? (
-            <div className="loading-state">
-              <Loader2 size={15} className="spin" />
-              <span>{statusHint || (isVision ? '豆包正在识图解析…' : '正在思考…')}</span>
-            </div>
-          ) : (
-            <div className="empty-hint">
-              {isInput?'输入单词或段落，按 Enter 查词。':'输入问题，或粘贴图片后提问。'}
-            </div>
-          )}
-        </div>
-
-        {/* Footer with quick follow-up + channel badge + Doubao neural TTS + copy / replace */}
-        <div className="result-footer">
-          {(!isInput||!!content||!!question||turns.length>0) && <Composer refs={refs} setRefs={setRefs} session={session} content={content} question={question}
-            streaming={streaming} turns={turns}
-            onSend={(id,q)=>{
-              if(content||question)setTurns(old=>[...old,{question,answer:content}])
-              activeReqRef.current=id;setQuestion(q);setContent('');setStreaming(true);setErrorInfo(null);setStatusHint('')
-            }}
-            onFail={message=>{setStreaming(false);setErrorInfo({code:'api_error',message})}}
-            onStop={()=>{activeReqRef.current='';setStreaming(false);void invoke('cancel_ai_stream')}}
-          />}
-
-          <div className="footer-meta">
-            <span className="channel-tag">
-              <span className={channel === 'doubao_webview' ? 'dot-amber' : 'dot-green'} />
-              {CHANNEL_LABEL[channel] || '即问 AskNow'}
-            </span>
-
-            <div className="footer-btns">
-              <button
-                type="button"
-                className={`icon-btn ${speakingTarget === 'result' || speakingLoading === 'result' ? 'active' : ''}`}
-                onClick={() => toggleSpeak('result', content)}
-                disabled={!content.trim()}
-                title={
-                  speakingLoading === 'result'
-                    ? '正在合成豆包语音…'
-                    : speakingTarget === 'result'
-                      ? '停止朗读译文'
-                      : '豆包语音朗读结果'
-                }
-              >
-                {renderSpeakIcon('result', 13)}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void rerun({ bypassCache: true })}
-                disabled={streaming || !!question || session?.action==='ask' || (isInput && !inputDraft.trim())}
-                title="重新生成"
-              >
-                <RotateCcw size={12} />
-                重试
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void handleCopy()}
-                disabled={!content.trim()}
-              >
-                {copied ? <Check size={12} /> : <Copy size={12} />}
-                {copied ? '已复制' : '复制'}
-              </button>
-              {!isVision && !isInput && session?.editable && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => void handleReplace()}
-                  disabled={!content.trim() || streaming}
-                  title="将结果直接替换到原输入框选区"
-                >
-                  <Replace size={12} />
-                  原位替换
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+     )}
+    </>}
+   </div>
+   <div className="result-footer" style={historyOpen?{display:'none'}:undefined}>
+    <Composer session={session} refs={refs} setRefs={setRefs} streaming={streaming} answered={!!turns.length}
+     backend={backend} model={model} setBackend={setBackend} lookup={lookup} onSend={send} onStop={stop}
+     onFail={message=>setErrorInfo({code:'api_error',message})} onSpeak={text=>speak('source',text)}/>
+   </div>
+  </div>
+ </div>
 }

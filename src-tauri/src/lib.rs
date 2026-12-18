@@ -798,26 +798,38 @@ fn open_ask(app: &AppHandle) {
 
 #[tauri::command]
 fn ask_question(app: AppHandle, state: State<'_, AppState>, request_id: String,
-    question: String, reference: String, image: Option<String>, backend: config::BackendKind
+    question: String, reference: String, image: Option<String>, backend: config::BackendKind,
+    action: Option<String>, target_lang: Option<String>,
 ) -> Result<(), String> {
-    if question.trim().is_empty() { return Err("请输入问题".into()); }
+    let action = action.unwrap_or_else(|| "ask".into());
+    let chat = action == "ask";
+    if chat && question.trim().is_empty() { return Err("请输入问题".into()); }
+    if !chat && reference.trim().is_empty() && image.is_none() {
+        return Err("请先添加引用".into());
+    }
     let mut cfg = state.config.lock().unwrap().clone();
     cfg.backend = backend;
+    let lang = resolve_target_language(&reference, target_lang.as_deref(), &cfg.default_target_lang);
     let rt = state.doubao.clone();
     if let Some(data) = image {
         let img = decode_composite(data)?;
-        let prompt = format!("参考材料（如图中有标注，请优先关注标注区域）：{}\n问题：{}", reference, question);
+        let prompt = if chat {
+            Some(format!("参考材料（如图中有标注，请优先关注标注区域）：{}\n问题：{}", reference, question))
+        } else if !reference.trim().is_empty() {
+            let instruction = doubao::build_vision_prompt(&action, &lang, None);
+            Some(format!("{instruction}\n同时参考以下文字：\n{reference}"))
+        } else { None };
         *rt.last_vision.lock().unwrap() = Some(CachedVisionImage {
             png_bytes: img.png_bytes, data_url: img.data_url, width: img.width, height: img.height,
             uploaded_uri: None, uploaded_cdn_url: None,
         });
         tauri::async_runtime::spawn(async move {
-            run_vision_stream(app, rt, cfg, request_id, "ask".into(), "zh".into(), Some(prompt), None).await;
+            run_vision_stream(app, rt, cfg, request_id, action, lang, prompt, None).await;
         });
     } else {
         tauri::async_runtime::spawn(async move {
-            run_ai_stream(app, rt, cfg, request_id, "ask".into(), reference, "zh".into(),
-                Some(question), None, true).await;
+            run_ai_stream(app, rt, cfg, request_id, action, reference, lang,
+                chat.then_some(question), None, true).await;
         });
     }
     Ok(())

@@ -1486,3 +1486,27 @@ body.view-capture #root {
 .ask-tools .ask-row:not(.palette) button{line-height:0;align-items:center;justify-content:center}
 .ask-tools .ask-row:not(.palette) svg{display:block;width:17px;height:17px;flex:none}
 @media(max-width:470px){.ask-tools .ask-row:not(.palette) svg{width:15px;height:15px}}
+
+/* Unified result window */
+.result-header strong{font-size:16px;line-height:26px;padding-left:3px}
+.result-body{min-height:0;overflow-wrap:anywhere}
+.result-footer{padding:8px 11px 10px;border-top:none}
+.answer-turn+.answer-turn{margin-top:14px}
+.task-title,.answer-tools{display:flex;align-items:center;gap:5px;color:var(--text-secondary)}
+.task-title{font-size:13px;margin-bottom:10px}
+.task-title select{font:inherit;color:inherit;background:transparent;border:none;cursor:pointer;max-width:44%;padding:2px 0}
+.task-title option{background:var(--surface-solid)}
+.answer-tools{margin:8px 0 0 -4px;gap:2px;flex-wrap:wrap}
+.channel-detail{color:var(--text-secondary);font-size:12px;margin-left:6px}
+.ask-refs .text-chip{width:auto;max-width:160px;padding-left:6px}
+.ask-refs .text-chip span{font-size:12px}
+.ask-refs{max-height:56px}
+.ask-composer .ref-preview{position:absolute;left:0;bottom:calc(100% + 5px);width:100%;background:var(--surface-solid);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-pill);padding:8px 12px;z-index:6}
+.ref-preview>div{display:flex;align-items:center;color:var(--text-secondary);font-size:12px}
+.ref-preview button:first-of-type{margin-left:auto}
+.ref-preview p{font-size:14px;line-height:1.65;max-height:calc(100vh - 260px);overflow:auto;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
+.ask-menu{max-height:calc(100vh - 100px);overflow:auto;width:194px}
+.task-grid{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--border);padding-bottom:4px;margin-bottom:4px}
+.task-grid button{justify-content:center}
+.ask-menu button:disabled{opacity:.45}
+@media(max-height:340px){.ask-composer textarea{height:32px}.ask-refs{max-height:40px}.result-header{padding-block:3px}.result-body{padding-block:4px}.ref-preview p{max-height:45px}}

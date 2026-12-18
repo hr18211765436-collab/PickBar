@@ -1733,7 +1733,7 @@ async fn stream_openai_compatible(
 // Vision OCR & Screenshot Translation (Pure HTTP 2-step upload + api5-normal-lq)
 // ---------------------------------------------------------------------------
 
-fn build_vision_prompt(action: &str, target_lang: &str, followup: Option<&str>) -> String {
+pub(crate) fn build_vision_prompt(action: &str, target_lang: &str, followup: Option<&str>) -> String {
     if let Some(q) = followup.map(str::trim).filter(|s| !s.is_empty()) {
         return q.to_string();
     }
