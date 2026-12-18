@@ -1,5 +1,5 @@
 [package]
-name = "pickbar"
+name = "asknow"
 version = "0.2.0"
 description = "PickBar — Lightweight cross-platform AI text-selection toolbar (Windows & macOS)"
 authors = ["PickBar Contributors"]

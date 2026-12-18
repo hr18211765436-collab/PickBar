@@ -17,7 +17,7 @@ use doubao::{
 };
 use history::{HistoryItem, HistoryStore};
 use prompts::resolve_target_language;
-use screenshot::{capture_virtual_screen, crop_session_region, ScreenCaptureSession};
+use screenshot::{capture_virtual_screen, decode_composite, ScreenCaptureSession};
 use selection::{
     capture_selection_now, has_accessibility_permission, paste_replacement, start_listener,
     stop_listener, SelectionControl, SelectionPayload, SelectionSignal,
@@ -136,6 +136,16 @@ fn update_config(
     next: AppConfig,
 ) -> Result<AppConfig, String> {
     let old = state.config.lock().unwrap().clone();
+    let mut used = std::collections::HashSet::new();
+    for key in [&next.shortcut, &next.capture_shortcut, &next.input_shortcut, &next.ask_shortcut] {
+        if !key.trim().is_empty() && !used.insert(key.trim().to_ascii_lowercase()) {
+            return Err("快捷键重复，请换一个组合".into());
+        }
+    }
+    if old.ask_shortcut != next.ask_shortcut {
+        register_ask_shortcut(&app, "", &next.ask_shortcut)?;
+        if !old.ask_shortcut.is_empty() { let _ = app.global_shortcut().unregister(old.ask_shortcut.as_str()); }
+    }
     save_config(&app, &next)?;
 
     state.selection_ctrl.enabled.store(next.enabled, Ordering::SeqCst);
@@ -303,6 +313,11 @@ fn trigger_toolbar_action(
         return Ok("copied".to_string());
     }
 
+    if req.action == "append" {
+        let _ = app.emit_to("result", "ask:append", req.text);
+        if let Some(w) = app.get_webview_window("result") { let _ = w.show(); let _ = w.set_focus(); }
+        return Ok("appended".into());
+    }
     let cfg = state.config.lock().unwrap().clone();
     windows::apply_theme_to_all_windows(&app, &cfg.theme);
 
@@ -324,14 +339,14 @@ fn trigger_toolbar_action(
         .as_ref()
         .map(|s| (s.x, s.y))
         .unwrap_or((640, 360));
-    let target_h = if is_word { 320.0 } else { 360.0 };
+    let target_h = if is_word { 420.0 } else { 530.0 };
 
     let already_visible = app
         .get_webview_window("result")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
     if !already_visible {
-        windows::position_near_cursor(&app, "result", cx, cy, 460.0, target_h, false, true);
+        windows::position_near_cursor(&app, "result", cx, cy, if is_word { 380.0 } else { 400.0 }, target_h, false, true);
     }
 
     let open_payload = ResultOpenPayload {
@@ -344,7 +359,11 @@ fn trigger_toolbar_action(
         is_word,
         image_data_url: None,
     };
-    let _ = app.emit("result:open", open_payload);
+    let _ = app.emit_to("result", "result:open", open_payload);
+    if req.action == "ask" {
+        if let Some(win) = app.get_webview_window("result") { let _ = win.set_focus(); }
+        return Ok(request_id);
+    }
 
     let app_clone = app.clone();
     let rt_clone = state.doubao.clone();
@@ -429,22 +448,14 @@ fn cancel_screen_capture(app: AppHandle, state: State<'_, AppState>) {
 fn submit_screen_capture(
     app: AppHandle,
     state: State<'_, AppState>,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
+    composite: String,
     action: String,
     anchor_x: i32,
     anchor_y: i32,
 ) -> Result<String, String> {
-    let sess = state
-        .active_capture
-        .lock()
-        .unwrap()
-        .take()
+    let cropped = decode_composite(composite)?;
+    state.active_capture.lock().unwrap().take()
         .ok_or_else(|| "截图会话已过期，请重新截图".to_string())?;
-
-    let cropped = crop_session_region(&sess, x, y, width, height)?;
 
     // Destroy temporary capture overlay immediately -> 0 idle RAM
     let app_destroy = app.clone();
@@ -453,6 +464,12 @@ fn submit_screen_capture(
             let _ = w.destroy();
         }
     });
+
+    if action == "append" {
+        let _ = app.emit_to("result", "ask:image", cropped.data_url);
+        if let Some(w) = app.get_webview_window("result") { let _ = w.show(); let _ = w.set_focus(); }
+        return Ok("appended".into());
+    }
 
     *state.doubao.last_vision.lock().unwrap() = Some(CachedVisionImage {
         png_bytes: cropped.png_bytes,
@@ -473,7 +490,7 @@ fn submit_screen_capture(
     };
     let request_id = Uuid::new_v4().to_string();
 
-    windows::position_near_cursor(&app, "result", anchor_x, anchor_y, 480.0, 420.0, false, true);
+    windows::position_near_cursor(&app, "result", anchor_x, anchor_y, 400.0, 540.0, false, true);
 
     let open_payload = ResultOpenPayload {
         request_id: request_id.clone(),
@@ -485,7 +502,9 @@ fn submit_screen_capture(
         is_word: false,
         image_data_url: Some(cropped.data_url),
     };
-    let _ = app.emit("result:open", open_payload);
+    let _ = app.emit_to("result", "result:open", open_payload);
+    if action == "ask" { return Ok(request_id); }
+
 
     let app_clone = app.clone();
     let rt_clone = state.doubao.clone();
@@ -547,7 +566,7 @@ fn rerun_vision_action(
         is_word: false,
         image_data_url: Some(data_url),
     };
-    let _ = app.emit("result:open", open_payload);
+    let _ = app.emit_to("result", "result:open", open_payload);
 
     let app_clone = app.clone();
     let rt_clone = state.doubao.clone();
@@ -595,6 +614,8 @@ fn hide_result_window(app: AppHandle, state: State<'_, AppState>) {
     state.doubao.cancel_current_stream();
     state.result_pinned.store(false, Ordering::SeqCst);
     windows::hide_result(&app);
+    *state.doubao.last_vision.lock().unwrap() = None;
+    let _ = app.emit_to("result", "ask:reset", ());
 }
 
 #[tauri::command]
@@ -688,13 +709,13 @@ async fn check_for_updates(
     let slug = repo
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "wmuj/PickBar".to_string());
+        .unwrap_or_else(|| "hr18211765436-collab/PickBar".to_string());
     let url = format!("https://api.github.com/repos/{}/releases/latest", slug);
     let resp = state
         .doubao
         .http
         .get(&url)
-        .header("User-Agent", format!("PickBar/{}", current))
+        .header("User-Agent", format!("AskNow/{}", current))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -761,6 +782,43 @@ fn get_latest_selection(state: State<'_, AppState>) -> Option<SelectionPayload> 
 // Helper routines
 // ---------------------------------------------------------------------------
 
+fn open_ask(app: &AppHandle) {
+    windows::hide_toolbar(app);
+    windows::position_center_active_monitor(app, "result", 400.0, 380.0);
+    let _ = app.emit_to("result", "result:open", ResultOpenPayload {
+        request_id: Uuid::new_v4().to_string(), mode: "text".into(),
+        action: "ask".into(), text: String::new(), target_lang: "zh".into(),
+        editable: false, is_word: false, image_data_url: None,
+    });
+}
+
+#[tauri::command]
+fn ask_question(app: AppHandle, state: State<'_, AppState>, request_id: String,
+    question: String, reference: String, image: Option<String>, backend: config::BackendKind
+) -> Result<(), String> {
+    if question.trim().is_empty() { return Err("请输入问题".into()); }
+    let mut cfg = state.config.lock().unwrap().clone();
+    cfg.backend = backend;
+    let rt = state.doubao.clone();
+    if let Some(data) = image {
+        let img = decode_composite(data)?;
+        let prompt = format!("参考材料（如图中有标注，请优先关注标注区域）：{}\n问题：{}", reference, question);
+        *rt.last_vision.lock().unwrap() = Some(CachedVisionImage {
+            png_bytes: img.png_bytes, data_url: img.data_url, width: img.width, height: img.height,
+            uploaded_uri: None, uploaded_cdn_url: None,
+        });
+        tauri::async_runtime::spawn(async move {
+            run_vision_stream(app, rt, cfg, request_id, "ask".into(), "zh".into(), Some(prompt), None).await;
+        });
+    } else {
+        tauri::async_runtime::spawn(async move {
+            run_ai_stream(app, rt, cfg, request_id, "ask".into(), reference, "zh".into(),
+                Some(question), None, true).await;
+        });
+    }
+    Ok(())
+}
+
 fn open_quick_input_window(app: &AppHandle) {
     windows::hide_toolbar(app);
     let state = app.state::<AppState>();
@@ -773,7 +831,7 @@ fn open_quick_input_window(app: &AppHandle) {
         cfg.default_target_lang.clone()
     };
 
-    windows::position_center_active_monitor(app, "result", 500.0, 440.0);
+    windows::position_center_active_monitor(app, "result", 400.0, 510.0);
 
     let open_payload = ResultOpenPayload {
         request_id: Uuid::new_v4().to_string(),
@@ -785,7 +843,7 @@ fn open_quick_input_window(app: &AppHandle) {
         is_word: false,
         image_data_url: None,
     };
-    let _ = app.emit("result:open", open_payload);
+    let _ = app.emit_to("result", "result:open", open_payload);
 }
 
 fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
@@ -814,7 +872,7 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
         "capture",
         WebviewUrl::App("index.html?view=capture".into()),
     )
-    .title("轻划 · 截图识图")
+    .title("即问 · 截图识图")
     .decorations(false)
     .always_on_top(true)
     .skip_taskbar(true)
@@ -846,7 +904,7 @@ fn present_toolbar_for_selection(app: &AppHandle, payload: SelectionPayload) {
     windows::apply_theme_to_all_windows(app, &cfg.theme);
 
     let visible_count = cfg.enabled_actions.len().max(1);
-    let width = (visible_count as f64 * 66.0 + 44.0).clamp(180.0, 520.0);
+    let width = (visible_count as f64 * 36.0 + 60.0).clamp(180.0, 520.0);
     let height = 46.0;
 
     let _ = app.emit("toolbar:selection", &payload);
@@ -931,6 +989,24 @@ fn register_input_shortcut(app: &AppHandle, old: &str, next: &str) -> Result<(),
     .map_err(|e| format!("注册独立查词快捷键 {} 失败: {}", trimmed, e))
 }
 
+fn register_ask_shortcut(app: &AppHandle, old: &str, next: &str) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    if !old.trim().is_empty() {
+        let _ = gs.unregister(old);
+    }
+    let trimmed = next.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let app_handle = app.clone();
+    gs.on_shortcut(trimmed, move |_app, _shortcut, event| {
+        if event.state() == ShortcutState::Pressed {
+            open_ask(&app_handle);
+        }
+    })
+    .map_err(|e| format!("注册独立提问快捷键 {} 失败: {}", trimmed, e))
+}
+
 fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
     let toggle_item = CheckMenuItem::with_id(
         app,
@@ -954,15 +1030,17 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
         true,
         None::<&str>,
     )?;
+    let ask_item = MenuItem::with_id(app, "ask", "即问 · 新提问", true, None::<&str>)?;
     let login_item = MenuItem::with_id(app, "doubao_login", "扫码登录豆包账号", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "open_settings", "偏好设置与生词本", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出轻划 PickBar", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出即问 AskNow", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
             &toggle_item,
+            &ask_item,
             &input_item,
             &capture_item,
             &login_item,
@@ -979,7 +1057,7 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
 
     TrayIconBuilder::with_id("pickbar-tray")
         .icon(icon)
-        .tooltip("轻划 PickBar · 极简 AI 划词助手")
+        .tooltip("即问 AskNow · 左键截图 · 右键设置")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -998,6 +1076,7 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
                 *state.config.lock().unwrap() = cfg.clone();
                 let _ = app.emit("config:changed", &cfg);
             }
+            "ask" => open_ask(app),
             "quick_input" => {
                 open_quick_input_window(app);
             }
@@ -1035,10 +1114,11 @@ fn setup_tray(app: &AppHandle, initial_enabled: bool) -> Result<(), Box<dyn std:
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                let pref = app.state::<AppState>().config.lock().unwrap().theme.clone();
-                windows::apply_theme_to_all_windows(app, &pref);
-                windows::open_settings_window(app, &pref);
+                let app = tray.app_handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let _ = open_capture_overlay(&app);
+                });
             }
         })
         .build(app)?;
@@ -1126,6 +1206,7 @@ pub fn run() {
                 let _ = register_input_shortcut(&handle, "", &cfg.input_shortcut);
             }
 
+            let _ = register_ask_shortcut(&handle, "", &cfg.ask_shortcut);
             // Start idle watchdog for on-demand signing worker (auto-destroys after 90s idle)
             spawn_worker_idle_watchdog(handle.clone(), doubao_rt.clone());
 
@@ -1223,6 +1304,7 @@ pub fn run() {
             show_capture_window,
             cancel_screen_capture,
             submit_screen_capture,
+            ask_question,
             rerun_vision_action,
             open_quick_input,
             list_history,
@@ -1243,7 +1325,7 @@ pub fn run() {
             get_latest_selection,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building PickBar")
+        .expect("error while building AskNow")
         .run(|app, event| {
             // Because Settings genuinely destroys on close to free RAM, prevent accidental app exit unless user clicked Quit.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {

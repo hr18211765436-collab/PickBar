@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { AlignLeft, Copy, Languages, Lightbulb, Search, Sparkles, Volume2, X } from 'lucide-react'
+import { MessageSquareText, Plus, AlignLeft, Copy, Languages, Lightbulb, Search, Sparkles, Volume2, X } from 'lucide-react'
 import { speakText, stopSpeaking } from '../lib/speech'
 import { ALL_ACTIONS, AppConfig, SelectionPayload, applyResolvedTheme } from '../types'
 
 const ACTION_ICON: Record<string, JSX.Element> = {
+  ask: <MessageSquareText size={16} />,
+  append: <Plus size={16} />,
   translate: <Languages size={14} />,
   explain: <Lightbulb size={14} />,
   summarize: <AlignLeft size={14} />,
@@ -97,7 +99,7 @@ export function ToolbarView() {
 
   return (
     <div className="toolbar-shell">
-      <div className="toolbar-pill" role="toolbar" aria-label="轻划工具栏">
+      <div className="toolbar-pill" role="toolbar" aria-label="即问工具栏">
         {actions.map((act, idx) => {
           const isFeatured =
             (selection?.editable && act.id === 'polish') ||
@@ -109,10 +111,10 @@ export function ToolbarView() {
               className={`toolbar-btn ${isFeatured ? 'featured' : ''}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void handleAction(act.id)}
-              title={act.label}
+              aria-label={act.label} title={act.label}
             >
               {ACTION_ICON[act.id]}
-              <span>{act.shortLabel}</span>
+
             </button>
           )
         })}

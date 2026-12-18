@@ -25,7 +25,7 @@ impl DiagLog {
         let log = Self {
             lines: Mutex::new(VecDeque::with_capacity(MAX_LOG_LINES)),
         };
-        log.push("PickBar runtime initialized");
+        log.push("AskNow runtime initialized");
         log
     }
 
@@ -56,7 +56,7 @@ impl DiagLog {
         };
 
         format!(
-            "=== PickBar 脱敏诊断报告（不含任何 Cookie、API Key 或划词内容）===\n\
+            "=== AskNow 脱敏诊断报告（不含任何 Cookie、API Key 或划词内容）===\n\
              Version: v{}\n\
              Platform: {} / {}\n\
              Backend: {:?} | DoubaoTransport: {:?}\n\

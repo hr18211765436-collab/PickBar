@@ -1,3 +1,11 @@
+# 即问 AskNow · Windows 开发版
+
+基于 [wmuj/PickBar](https://github.com/wmuj/PickBar) 的独立定制版本。当前开发进度见 [试用说明](docs/WINDOWS-PREVIEW.md)、[需求](docs/PRODUCT.md) 和 [测试记录](docs/TESTING.md)。上游的性能数据、下载链接和版本号仅供参考。
+
+---
+
+## PickBar 上游原始说明
+
 <div align="center">
 
 # ✨ 轻划 · PickBar

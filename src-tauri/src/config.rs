@@ -56,6 +56,8 @@ fn default_capture_shortcut() -> String {
     "Alt+S".to_string()
 }
 
+fn default_ask_shortcut() -> String { "Alt+A".into() }
+
 fn default_input_shortcut() -> String {
     "Alt+Q".to_string()
 }
@@ -77,6 +79,8 @@ pub struct AppConfig {
     pub capture_shortcut: String,
     #[serde(default = "default_input_shortcut")]
     pub input_shortcut: String,
+    #[serde(default = "default_ask_shortcut")]
+    pub ask_shortcut: String,
     #[serde(default = "default_tts_voice")]
     pub tts_voice: String,
     pub auto_launch: bool,
@@ -92,15 +96,18 @@ impl Default for AppConfig {
             backend: BackendKind::Doubao,
             doubao_transport: DoubaoTransport::Auto,
             default_target_lang: "auto".to_string(),
-            theme: "system".to_string(),
+            theme: "light".to_string(),
             shortcut: "Alt+D".to_string(),
             capture_shortcut: default_capture_shortcut(),
             input_shortcut: default_input_shortcut(),
+            ask_shortcut: default_ask_shortcut(),
             tts_voice: default_tts_voice(),
             auto_launch: false,
             enabled_actions: vec![
                 "translate".to_string(),
                 "explain".to_string(),
+                "ask".to_string(),
+                "append".to_string(),
                 "summarize".to_string(),
                 "search".to_string(),
                 "polish".to_string(),

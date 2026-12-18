@@ -273,7 +273,7 @@ pub fn start_listener(
                 }
 
                 // Double-click only counts as word-selection when hovering text (I-beam cursor)
-                if ev.is_double_click && !is_ibeam_cursor() {
+                if ev.is_double_click && !is_ibeam_cursor() && !matches!(get_window_class(unsafe {GetForegroundWindow()}).as_str(), "CASCADIA_HOSTING_WINDOW_CLASS" | "ConsoleWindowClass") {
                     continue;
                 }
 
@@ -385,8 +385,24 @@ fn read_foreground_selection(
         }
     }
 
-    // Tier 2: Clipboard-preserving Ctrl+C fallback (for Chromium/PDF/Electron/legacy apps)
-    if let Some(clip_text) = try_read_via_ctrl_c() {
+    // Never send Ctrl+C to terminals or editors that can host a shell.
+    let terminal = matches!(class_name.as_str(), "ConsoleWindowClass" | "CASCADIA_HOSTING_WINDOW_CLASS" | "mintty" | "VirtualConsoleClass")
+        || matches!(app_stem, "windowsterminal" | "windowsterminalpreview" | "conhost" | "openconsole" | "wezterm-gui" | "alacritty" | "mintty" | "powershell" | "pwsh" | "cmd" | "code" | "code - insiders" | "cursor" | "windsurf" | "tabby" | "windowsterminalcanary" | "putty" | "idea64" | "pycharm64" | "webstorm64");
+    if terminal {
+        if let Some(automation) = uia {
+            if let Ok(elem) = unsafe { automation.ElementFromPoint(POINT { x, y }) } {
+                if unsafe {elem.CurrentProcessId()}.ok() == Some(pid as i32) {
+                    if let Some((value,_)) = read_uia_element(elem) {
+                        if let Some(text) = normalize_selected_text(&value) {
+                            return Some(SelectionPayload { text, x, y, editable:false, app_name });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if unsafe { GetForegroundWindow() } != fg { return None; }
+    if let Some(clip_text) = try_read_via_copy(terminal) {
         if let Some(clean) = normalize_selected_text(&clip_text) {
             return Some(SelectionPayload {
                 text: clean,
@@ -402,8 +418,11 @@ fn read_foreground_selection(
 }
 
 fn try_read_via_uia(automation: &IUIAutomation) -> Option<(String, bool)> {
+    read_uia_element(unsafe { automation.GetFocusedElement().ok()? })
+}
+
+fn read_uia_element(elem: windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<(String, bool)> {
     unsafe {
-        let elem = automation.GetFocusedElement().ok()?;
         let mut editable = false;
 
         if let Ok(ct) = elem.CurrentControlType() {
@@ -652,7 +671,7 @@ fn restore_clipboard(snap: ClipboardSnapshot) {
     }
 }
 
-fn try_read_via_ctrl_c() -> Option<String> {
+fn try_read_via_copy(terminal: bool) -> Option<String> {
     for _ in 0..8 {
         if !is_modifier_down() {
             break;
@@ -673,7 +692,7 @@ fn try_read_via_ctrl_c() -> Option<String> {
 
     let seq_before = unsafe { GetClipboardSequenceNumber() };
 
-    send_ctrl_chord(VIRTUAL_KEY(0x43)); // 'C'
+    send_ctrl_chord(if terminal { VIRTUAL_KEY(0x2D) } else { VIRTUAL_KEY(0x43) }); // Ctrl+Insert or Ctrl+C
 
     let mut changed = false;
     for _ in 0..14 {

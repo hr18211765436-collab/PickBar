@@ -76,6 +76,7 @@ fn write_bmp_header(buf: &mut [u8], width: u32, height: u32) {
     buf[38..54].fill(0);
 }
 
+#[cfg(test)]
 fn encode_rgba_to_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity((width * height) as usize / 2);
     {
@@ -95,6 +96,7 @@ fn encode_rgba_to_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, S
 
 /// Crop `(x, y, w, h)` in physical pixel coordinates relative to the captured session buffer.
 /// Encodes ONLY the small selected region to PNG (<5ms) for uploading to Doubao Vision.
+#[cfg(test)]
 pub fn crop_session_region(
     sess: &ScreenCaptureSession,
     x: u32,
@@ -271,7 +273,7 @@ fn capture_macos() -> Result<ScreenCaptureSession, String> {
 
     if !status.success() {
         let _ = std::fs::remove_file(&tmp);
-        return Err("截屏未授权或已取消，请在「系统设置 → 隐私与安全性 → 录屏」勾选 PickBar".to_string());
+        return Err("截屏未授权或已取消，请在「系统设置 → 隐私与安全性 → 录屏」勾选 AskNow".to_string());
     }
 
     let png_bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
@@ -346,4 +348,30 @@ mod tests {
         assert!(cropped.png_bytes.starts_with(&[137, 80, 78, 71]));
         assert!(cropped.data_url.starts_with("data:image/png;base64,"));
     }
+}
+
+/// The sole image input from the local editor. Never fall back to the unmarked desktop.
+pub fn decode_composite(data_url: String) -> Result<CroppedScreenshot, String> {
+    let raw = data_url.strip_prefix("data:image/png;base64,").ok_or("需要 PNG 合成图")?;
+    if raw.len() > 64 * 1024 * 1024 { return Err("图片过大，请缩小选区".into()); }
+    let png_bytes = base64::engine::general_purpose::STANDARD.decode(raw).map_err(|e| e.to_string())?;
+    let (width, height) = {
+        let reader = png::Decoder::new(Cursor::new(&png_bytes)).read_info().map_err(|e| e.to_string())?;
+        reader.info().size()
+    };
+    if width == 0 || height == 0 || u64::from(width)*u64::from(height)>50_000_000 {
+        return Err("图片尺寸无效或过大".into());
+    }
+    Ok(CroppedScreenshot { png_bytes, data_url, width, height })
+}
+
+#[test]
+fn composite_is_preserved_and_rejects_non_png() {
+    let pixels = encode_rgba_to_png(&[255,0,0,255], 1, 1).unwrap();
+    let data = format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(&pixels));
+    let image = decode_composite(data).unwrap();
+    assert_eq!((image.width,image.height),(1,1));
+    assert_eq!(image.png_bytes,pixels);
+    assert!(decode_composite("data:image/png;base64,WA==".into()).is_err());
+    assert!(decode_composite("".into()).is_err());
 }

@@ -214,7 +214,7 @@ impl HistoryStore {
                 out
             }
             _ => {
-                let mut out = String::from("# 轻划 PickBar 生词与查词记录\n\n");
+                let mut out = String::from("# 即问 AskNow 生词与查词记录\n\n");
                 for it in items {
                     let star = if it.starred { "★ " } else { "" };
                     let title = if it.source_text.is_empty() {

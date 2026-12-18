@@ -513,7 +513,7 @@ pub fn open_login_window(
     let url = Url::parse(DOUBAO_CHAT_URL).map_err(|e| e.to_string())?;
     let init_script = format!("{}\n{}", LOGIN_META_INIT_SCRIPT, LOGIN_AUTO_PROMPT_SCRIPT);
     let win = WebviewWindowBuilder::new(app, "doubao-login", WebviewUrl::External(url))
-        .title("轻划 PickBar · 登录豆包（扫码成功后自动关闭释放内存）")
+        .title("即问 AskNow · 登录豆包（扫码成功后自动关闭释放内存）")
         .inner_size(980.0, 700.0)
         .min_inner_size(640.0, 540.0)
         .center()
@@ -1267,7 +1267,7 @@ async fn ensure_worker_window(app: &AppHandle, rt: &DoubaoRuntime) -> Result<tau
 
     let url = Url::parse(DOUBAO_CHAT_URL).map_err(|e| DoubaoStreamErr::Transport(e.to_string()))?;
     let win = WebviewWindowBuilder::new(app, "doubao-worker", WebviewUrl::External(url))
-        .title("PickBar Worker")
+        .title("AskNow Worker")
         .inner_size(900.0, 600.0)
         .visible(false)
         .skip_taskbar(true)

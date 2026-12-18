@@ -121,7 +121,7 @@ pub fn position_near_cursor(
         }
 
         let phys_w = (logical_w * scale).round() as i32;
-        let phys_h = (logical_h * scale).round() as i32;
+        let phys_h = ((logical_h * scale).round() as i32).min((mon_h as f64 * 0.75) as i32);
         let margin = (12.0 * scale).round() as i32;
         let taskbar_pad = (52.0 * scale).round() as i32;
         let gap = (14.0 * scale).round() as i32;
@@ -310,7 +310,7 @@ pub fn open_settings_window(app: &AppHandle, theme_pref: &str) {
             "settings",
             WebviewUrl::App("index.html?view=settings".into()),
         )
-        .title("轻划 PickBar · 设置")
+        .title("即问 AskNow · 设置")
         .inner_size(580.0, 660.0)
         .min_inner_size(490.0, 520.0)
         .center()
@@ -395,7 +395,7 @@ pub fn position_center_active_monitor(
         }
 
         let phys_w = (logical_w * scale).round() as i32;
-        let phys_h = (logical_h * scale).round() as i32;
+        let phys_h = ((logical_h * scale).round() as i32).min((mon_h as f64 * 0.75) as i32);
         let x = mon_x + (mon_w - phys_w) / 2;
         let y = mon_y + ((mon_h - phys_h) as f64 * 0.36).round() as i32;
 

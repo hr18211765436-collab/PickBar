@@ -15,6 +15,7 @@ import {
   RotateCcw,
   ScanText,
   Send,
+
   Settings,
   ShieldAlert,
   Star,
@@ -22,6 +23,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react'
+import { Composer, Turn } from '../components/Composer'
 import { SimpleMarkdown } from '../lib/markdown'
 import { speakText, stopSpeaking } from '../lib/speech'
 import {
@@ -71,7 +73,8 @@ export function ResultView() {
   const [sourceExpanded, setSourceExpanded] = useState(false)
   const [thumbExpanded, setThumbExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [followup, setFollowup] = useState('')
+  const [turns,setTurns]=useState<Turn[]>([])
+  const [question,setQuestion]=useState('')
 
   // Inline quick history drawer
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -103,10 +106,10 @@ export function ResultView() {
       setErrorInfo(null)
       setSourceExpanded(false)
       setThumbExpanded(false)
-      setFollowup('')
+      setTurns([]);setQuestion('');setChannel('');setConversationId(null)
 
       const isEmptyQuickInput = ev.payload.mode === 'input' && !ev.payload.text.trim()
-      setStreaming(!isEmptyQuickInput)
+      setStreaming(!isEmptyQuickInput && ev.payload.action!=='ask')
       if (ev.payload.mode === 'input') {
         setInputDraft(ev.payload.text || '')
         if (isEmptyQuickInput) {
@@ -115,6 +118,10 @@ export function ResultView() {
       }
     })
 
+    const unReset = listen('ask:reset', () => {
+      activeReqRef.current='';setSession(null);setTurns([]);setQuestion('')
+      setStreaming(false);setContent('');setPinned(false);setHistoryOpen(false);setErrorInfo(null)
+    })
     const unStream = listen<StreamEventPayload>('ai:stream', (ev) => {
       const p = ev.payload
       if (p.requestId !== activeReqRef.current) return
@@ -158,6 +165,7 @@ export function ResultView() {
 
     return () => {
       unTheme.then((f) => f())
+      unReset.then(f=>f())
       unOpen.then((f) => f())
       unStream.then((f) => f())
       window.removeEventListener('keydown', onKey)
@@ -263,14 +271,6 @@ export function ResultView() {
     await invoke('replace_selection_text', { text: content.trim() })
   }
 
-  const handleFollowupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const q = followup.trim()
-    if (!q || !session) return
-    setFollowup('')
-    await rerun({ followup: q })
-  }
-
   const openHistoryDrawer = async () => {
     const next = !historyOpen
     setHistoryOpen(next)
@@ -288,6 +288,7 @@ export function ResultView() {
     setStreaming(false)
     setErrorInfo(null)
     setChannel('history')
+    setTurns([]);setQuestion('')
     setSession({
       requestId: `hist_${item.id}`,
       mode: 'text',
@@ -313,7 +314,7 @@ export function ResultView() {
         {/* Draggable compact top bar */}
         <div className="result-header" data-tauri-drag-region>
           <div className="result-tabs">
-            {tabs.map((t) => (
+            {session?.action==='ask'?<strong data-tauri-drag-region>即问</strong>:tabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -441,7 +442,7 @@ export function ResultView() {
             </div>
             {thumbExpanded && (
               <div className="vision-thumb-large">
-                <img src={session.imageDataUrl} alt="截图原图预览" />
+                <img src={session.imageDataUrl} alt="合成图预览" />
               </div>
             )}
           </div>
@@ -491,6 +492,11 @@ export function ResultView() {
 
         {/* Main body OR inline recent history drawer */}
         <div className="result-body" ref={bodyRef}>
+          {!historyOpen && turns.map((t,i)=><div key={i}>
+            {t.question&&<div className="ask-question">{t.question}</div>}
+            <SimpleMarkdown content={t.answer}/>
+          </div>)}
+          {!historyOpen&&question&&<div className="ask-question">{question}</div>}
           {historyOpen ? (
             <div className="history-drawer">
               <div className="history-drawer-head">
@@ -562,7 +568,7 @@ export function ResultView() {
                     打开验证窗
                   </button>
                 )}
-                <button type="button" className="btn btn-sm" onClick={() => void rerun()}>
+                <button type="button" className="btn btn-sm" disabled={!!question} onClick={() => void rerun()}>
                   <RotateCcw size={12} />
                   重试
                 </button>
@@ -588,37 +594,27 @@ export function ResultView() {
             </div>
           ) : (
             <div className="empty-hint">
-              在上方输入任意单词或段落并按 <strong>Enter</strong>，直连豆包零缓冲流式输出（支持词典音标、多语种翻译与云端神经朗读）。
+              {isInput?'输入单词或段落，按 Enter 查词。':'输入问题，或粘贴图片后提问。'}
             </div>
           )}
         </div>
 
         {/* Footer with quick follow-up + channel badge + Doubao neural TTS + copy / replace */}
         <div className="result-footer">
-          {!isInput && (
-            <form className="followup-row" onSubmit={(e) => void handleFollowupSubmit(e)}>
-              <input
-                type="text"
-                className="followup-input"
-                placeholder={isVision ? '针对这张截图继续追问… (Enter)' : '针对这段内容追问一句… (Enter)'}
-                value={followup}
-                onChange={(e) => setFollowup(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="icon-btn"
-                disabled={!followup.trim() || streaming}
-                title="发送追问"
-              >
-                <Send size={13} />
-              </button>
-            </form>
-          )}
+          {(!isInput||!!content||!!question||turns.length>0) && <Composer session={session} content={content} question={question}
+            streaming={streaming} turns={turns}
+            onSend={(id,q)=>{
+              if(content||question)setTurns(old=>[...old,{question,answer:content}])
+              activeReqRef.current=id;setQuestion(q);setContent('');setStreaming(true);setErrorInfo(null);setStatusHint('')
+            }}
+            onFail={message=>{setStreaming(false);setErrorInfo({code:'api_error',message})}}
+            onStop={()=>{activeReqRef.current='';setStreaming(false);void invoke('cancel_ai_stream')}}
+          />}
 
           <div className="footer-meta">
             <span className="channel-tag">
               <span className={channel === 'doubao_webview' ? 'dot-amber' : 'dot-green'} />
-              {CHANNEL_LABEL[channel] || '轻划 PickBar'}
+              {CHANNEL_LABEL[channel] || '即问 AskNow'}
             </span>
 
             <div className="footer-btns">
@@ -641,7 +637,7 @@ export function ResultView() {
                 type="button"
                 className="btn btn-sm"
                 onClick={() => void rerun({ bypassCache: true })}
-                disabled={streaming || (isInput && !inputDraft.trim())}
+                disabled={streaming || !!question || session?.action==='ask' || (isInput && !inputDraft.trim())}
                 title="重新生成"
               >
                 <RotateCcw size={12} />

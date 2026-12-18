@@ -262,7 +262,7 @@ export function SettingsView() {
             <Sparkles size={18} />
           </div>
           <div>
-            <div className="brand-title">轻划 · PickBar</div>
+            <div className="brand-title">即问 · AskNow</div>
             <div className="brand-sub">超轻量跨平台 AI 划词 / 识图 / 查词 · 关闭设置即销毁释放内存</div>
           </div>
         </div>
@@ -290,7 +290,7 @@ export function SettingsView() {
             type="button"
             className="btn btn-danger btn-sm"
             onClick={() => void invoke('quit_app')}
-            title="彻底退出轻划 PickBar 后台进程"
+            title="彻底退出即问 AskNow 后台进程"
           >
             <Power size={13} />
             退出
@@ -323,7 +323,7 @@ export function SettingsView() {
           {platform?.os === 'macos' && !platform.accessibilityTrusted && (
             <div className="notice-banner">
               <strong>macOS 权限提示：</strong>请前往「系统设置 → 隐私与安全性 → 辅助功能」勾选{' '}
-              <strong>PickBar</strong>，以启用全局自动划词取词。
+              <strong>AskNow</strong>，以启用全局自动划词取词。
             </div>
           )}
 
@@ -677,8 +677,8 @@ export function SettingsView() {
                   onClick={() =>
                     speakText(
                       config.ttsVoice === 'en_male'
-                        ? 'PickBar native voice preview, crisp and natural.'
-                        : '你好，这是轻划豆包原生语音试听，Pronunciation check.'
+                        ? 'AskNow native voice preview, crisp and natural.'
+                        : '你好，这是即问豆包原生语音试听，Pronunciation check.'
                     )
                   }
                   title="试听当前豆包神经语音音色"
@@ -722,6 +722,13 @@ export function SettingsView() {
               />
             </div>
 
+            <div className="field-row">
+              <div>
+                <div className="field-label">即问快捷键</div>
+                <div className="field-desc">打开空白提问，支持粘贴图片</div>
+              </div>
+              <ShortcutRecorder value={config.askShortcut} onChange={(val) => void patchConfig({ ...config, askShortcut: val })} />
+            </div>
             <div className="field-row">
               <div>
                 <div className="field-label">界面外观</div>
@@ -853,7 +860,7 @@ export function SettingsView() {
           </section>
 
           <footer className="settings-footer">
-            轻划 PickBar v{platform?.version || '0.2.0'} ({platform?.os || 'desktop'}/{platform?.arch || ''}) · MIT Open Source · 关闭本窗口立即销毁释放内存
+            即问 AskNow v{platform?.version || '0.2.0'} ({platform?.os || 'desktop'}/{platform?.arch || ''}) · MIT Open Source · 关闭本窗口立即销毁释放内存
           </footer>
         </main>
       ) : (
