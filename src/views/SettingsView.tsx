@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
-  History, FileText, SlidersHorizontal, UserRound, Activity,
+  History, MousePointer2, UserRound, Activity,
   BookMarked,
   CheckCircle2,
   ClipboardCopy,
@@ -11,7 +11,6 @@ import {
   Download,
   ExternalLink,
   KeyRound,
-  Keyboard,
   Loader2,
   LogOut,
   Plus,
@@ -29,13 +28,14 @@ import {
   Volume2,
   X
 } from 'lucide-react'
+import {ToolbarSettings} from '../components/ToolbarSettings'
 import {SettingsCenter} from '../components/SettingsCenter'
 import {initialCenter} from '../lib/models'
 import '../styles/center.css'
 import { ShortcutRecorder } from '../components/ShortcutRecorder'
 import { speakText } from '../lib/speech'
 import {
-  ALL_ACTIONS,
+
   AppConfig,
   DoubaoStatus,
   DoubaoTransport,
@@ -85,7 +85,7 @@ export function SettingsView() {
   const pending=useRef(0)
   const [api,setApi]=useState(false)
   const tabs=[
-    ['models','模型管理',Sparkles],['routes','任务分配',SlidersHorizontal],['prompts','提示词',FileText],
+    ['models','模型管理',Sparkles],['words','划词工具',MousePointer2],['capture','截图工具',ScanText],
     ['account','账号与接口',UserRound],['general','通用设置',Sliders],['exclude','应用黑名单',ShieldBan],
     ['data','历史与数据',History],['history','查词与生词本',BookMarked],['diag','诊断与版本',Stethoscope]
   ] as const
@@ -197,16 +197,6 @@ export function SettingsView() {
     }
     void patchConfig({...config,openai:{baseUrl,model,apiKey}})
   }
-  const toggleAction = (id: string) => {
-    if (!config) return
-    const exists = config.enabledActions.includes(id)
-    if (exists && config.enabledActions.length <= 1) return
-    const nextActions = exists
-      ? config.enabledActions.filter((a) => a !== id)
-      : [...config.enabledActions, id]
-    void patchConfig({ ...config, enabledActions: nextActions })
-  }
-
   const addExcludedApp = (rawName: string) => {
     if (!config) return
     const name = rawName.trim()
@@ -300,24 +290,6 @@ export function SettingsView() {
           {savingMsg && <span className="pill-badge ok">{savingMsg}</span>}
           <button
             type="button"
-            className="btn btn-sm"
-            onClick={() => void invoke('open_quick_input')}
-            title={`独立输入查词 (${config.inputShortcut || 'Alt+Q'})`}
-          >
-            <Keyboard size={13} />
-            查词
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void invoke('start_screen_capture', { hideSettings: true })}
-            title={`立即框选屏幕识图翻译 / OCR (${config.captureShortcut || 'Alt+S'})`}
-          >
-            <ScanText size={13} />
-            截图
-          </button>
-          <button
-            type="button"
             className="btn btn-danger btn-sm"
             onClick={() => void invoke('quit_app')}
             title="彻底退出即问 AskNow 后台进程"
@@ -333,6 +305,7 @@ export function SettingsView() {
        <main className="settings-scroll" key={activeTab}>
         <h2>{tabs.find(t=>t[0]===activeTab)?.[1]}</h2>
         {activeTab!=='history'?<>
+        {(activeTab==='words'||activeTab==='capture')&&<ToolbarSettings capture={activeTab==='capture'} config={config} save={patchConfig}/>}
         <SettingsCenter page={activeTab} cfg={config} go={go} save={patchConfig}/>
           {platform?.os === 'macos' && !platform.accessibilityTrusted && (
             <div className="notice-banner">
@@ -626,25 +599,6 @@ export function SettingsView() {
                 onClick={() => void patchConfig({ ...config, enabled: !config.enabled })}
                 aria-label="启用全局划词工具栏"
               />
-            </div>
-
-            <div className="field-row">
-              <div>
-                <div className="field-label">工具栏动作</div>
-                <div className="field-desc">翻译、解释、总结、搜索、润色也同步到对话框的工作模式列表。</div>
-              </div>
-              <div className="action-chips">
-                {ALL_ACTIONS.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    className={`chip ${config.enabledActions.includes(a.id) ? 'active' : ''}`}
-                    onClick={() => toggleAction(a.id)}
-                  >
-                    {a.label}
-                  </button>
-                ))}
-              </div>
             </div>
 
             <div className="field-row">

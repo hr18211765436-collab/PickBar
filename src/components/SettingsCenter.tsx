@@ -12,8 +12,6 @@ export function SettingsCenter({cfg,save,page,go}:Props){
  const [editing,edit]=useState<Profile>()
  const dialog=useRef<HTMLDialogElement>(null)
  const [error,fail]=useState('')
- const [task,select]=useState('global')
- const [draft,setDraft]=useState(c.prompts)
  const [items,setItems]=useState<Summary[]>([])
  const [query,search]=useState('')
  const [filter,setFilter]=useState(false)
@@ -43,7 +41,7 @@ export function SettingsCenter({cfg,save,page,go}:Props){
   <div className="sc-row"><span className="sc-grow">管理对话、划词和截图使用的模型。</span><button className="btn sc-dark" onClick={()=>start()}><Plus size={16}/>添加模型</button></div>
   <section className="card sc-list">
    <div><MessageSquareText/><b>默认模型</b><select aria-label="默认模型" value={defaultId} onChange={e=>void patch({defaultModel:e.target.value})}>{modelOptions()}</select></div>
-   <div><Image/><b>图片任务<small>{Object.keys(tasks).filter(imageTask).some(k=>!models.find(m=>m.id===resolveModel(cfg,k))?.vision)?'请为图片任务选择支持图片的模型':'已分配支持图片的模型'}</small></b><button className="btn" onClick={()=>go('routes')}>任务分配</button></div>
+   <div><Image/><b>图片任务<small>{Object.keys(tasks).filter(imageTask).some(k=>!models.find(m=>m.id===resolveModel(cfg,k))?.vision)?'请为图片任务选择支持图片的模型':'已分配支持图片的模型'}</small></b><button className="btn" onClick={()=>go('capture')}>截图工具</button></div>
   </section>
   <h3>我的模型 · {models.length}</h3>
   <section className="card sc-list">{models.map((m,i)=>{
@@ -76,25 +74,6 @@ export function SettingsCenter({cfg,save,page,go}:Props){
    {error&&<span role="alert">{error}</span>}
    <div className="sc-row"><button className="btn" type="button" onClick={()=>{dialog.current?.close();edit(undefined)}}>取消</button><button className="btn sc-dark">保存</button></div>
   </form>}</dialog>
- </>
- if(page==='routes')return <>
-  <p>快捷操作使用以下模型。对话框中手动选择的模型优先，仅在当前对话生效。</p>
-  {[false,true].map(image=><div key={String(image)}><h3>{image?'图片':'文字'}</h3><section className="card sc-list">
-   {Object.entries(tasks).filter(([id])=>imageTask(id)===image).map(([id,label])=>{
-    const m=models.find(x=>x.id===resolveModel(cfg,id))
-    return <div key={id}><b>{label}<small>{!m||image&&!m.vision?'需要选择可用模型，当前任务无法发送':'当前使用 '+m.label}</small></b>
-     <select aria-label={label} value={c.routes[id]||''} onChange={e=>void patch({routes:{...c.routes,[id]:e.target.value}})}>
-      <option value="">跟随默认</option>{modelOptions(image)}
-     </select></div>
-   })}
-  </section></div>)}
- </>
- if(page==='prompts')return <>
-  <p>全局和任务要求会与内置指令一起发送。留空使用内置指令。</p>
-  <div className="action-chips">{Object.entries({global:'全局',...tasks}).map(([id,name])=><button key={id} className={'chip '+(task===id?'active':'')} onClick={()=>select(id)}>{name}</button>)}</div>
-  <textarea aria-label="提示词" rows={7} value={draft[task]||''} placeholder="输入希望模型遵循的要求…" onChange={e=>setDraft({...draft,[task]:e.target.value})}/>
-  <div className="sc-row"><button className="btn" onClick={()=>setDraft({...draft,[task]:''})}>恢复默认</button><button className="btn sc-dark" onClick={()=>void patch({prompts:draft})}>保存全部提示词</button></div>
-  <h3>附加要求预览</h3><section className="card sc-preview">{[draft.global,task!=='global'&&draft[task]].filter(Boolean).join('\n\n')||'仅使用内置指令'}</section>
  </>
  if(page!=='data')return null
  return <>

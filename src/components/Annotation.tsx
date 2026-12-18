@@ -23,7 +23,18 @@ const actions=[
  {id:'ocr_explain',label:'解释',Icon:Lightbulb},
  {id:'ask',label:'添加到提问',Icon:MessageSquareText}
 ]
+const toolIds=['rect','arrow','line','pen','text','mosaic','number','move']
+export const captureItems=[
+ ...tools.map((Icon,i)=>({id:toolIds[i],label:names[i],Icon})),
+ {id:'undo',label:'撤销',Icon:Undo2},{id:'redo',label:'重做',Icon:Redo2},{id:'delete',label:'删除',Icon:Trash2},
+ ...actions
+]
+export function captureOrder(order?:string[]|null){
+ const ids=captureItems.map(t=>t.id)
+ return order?[...new Set(order)].filter(id=>ids.includes(id)):ids
+}
 type Props={
+ order?:string[]|null
  rect:{x:number;y:number;w:number;h:number}
  image:HTMLImageElement
  disabled?:boolean
@@ -31,10 +42,13 @@ type Props={
  onSubmit:(action:string,png:string)=>void
  onCancel:()=>void
 }
-export function Annotation({rect,image,disabled,standalone,onSubmit,onCancel}:Props){
+export function Annotation({order,rect,image,disabled,standalone,onSubmit,onCancel}:Props){
  const canvas=useRef<HTMLCanvasElement>(null)
  const editor=useRef<ReturnType<typeof createEditor>|null>(null)
- const [tool,setTool]=useState(0)
+ const items=captureOrder(order).filter(id=>!standalone||!actions.some(a=>a.id===id))
+ const draw=items.filter(id=>toolIds.includes(id))
+ const [selected,setTool]=useState('')
+ const tool=toolIds.indexOf(draw.includes(selected)?selected:draw[0]||'move')
  const [color,setColor]=useState('#ff514b')
  const [size,setSize]=useState(4)
  const [error,setError]=useState('')
@@ -62,28 +76,36 @@ export function Annotation({rect,image,disabled,standalone,onSubmit,onCancel}:Pr
   return ()=>{instance.dispose();editor.current=null;window.removeEventListener('keydown',key)}
  },[image,rect,standalone])
  useLayoutEffect(()=>editor.current?.select(tool,color,size),[tool,color,size,rect])
- const width=Math.min(innerWidth-16,standalone?424:520)
+ const width=Math.min(innerWidth-16,Math.min(542,Math.max(draw.length?310:50,items.length*31+(standalone?84:56))))
  const left=Math.max(8,Math.min(innerWidth-width-8,rect.x+rect.w-width))
  const top=rect.y+rect.h+96<=innerHeight?rect.y+rect.h+6:rect.y>96?rect.y-92:Math.max(5,innerHeight-94)
  return <div className="editor-area" onMouseDown={e=>e.stopPropagation()}>
   <canvas ref={canvas} style={{position:'fixed',left:rect.x,top:rect.y,width:rect.w,height:rect.h,touchAction:'none'}}/>
   <div className="ask-tools" style={{left,top,width}}>
    <div className="ask-row">
-   {tools.map((Icon,i)=><button key={i} title={names[i]} className={tool===i?'chosen':''} onClick={()=>setTool(i)}><Icon size={17}/></button>)}
-   <i/>
-   <button title="撤销" onClick={()=>editor.current?.step(false)}><Undo2 size={16}/></button>
-   <button title="重做" onClick={()=>editor.current?.step(true)}><Redo2 size={16}/></button>
-   <button title="删除" onClick={()=>editor.current?.del()}><Trash2 size={16}/></button>
-   <i/>
-   {standalone?<button title="完成" onClick={()=>submit('done')}><Check size={17}/></button>:actions.map(({id,label,Icon})=><button key={id} disabled={disabled} title={label} aria-label={label} className={id==='ask'?'chosen':''} onClick={()=>submit(id)}><Icon size={17}/></button>)}
+   {items.map((id,i)=>{
+    const {label,Icon}=captureItems.find(t=>t.id===id)!
+    const index=toolIds.indexOf(id)
+    const choose=()=>{
+     if(index>=0)setTool(id)
+     else if(id==='undo'||id==='redo')editor.current?.step(id==='redo')
+     else if(id==='delete')editor.current?.del()
+     else submit(id)
+    }
+    const divider=i>0&&((id==='undo'&&draw.includes(items[i-1]))||
+     (actions.some(a=>a.id===id)&&!actions.some(a=>a.id===items[i-1])))
+    return [divider&&<i key={'sep-'+id}/>,<button key={id} disabled={disabled} title={label} aria-label={label}
+     className={index===tool||id==='ask'?'chosen':''} onClick={choose}><Icon size={17}/></button>]
+   })}
+   {standalone&&<button title="完成" onClick={()=>submit('done')}><Check size={17}/></button>}
    <button title="取消" onClick={onCancel}><X size={17}/></button>
    </div>
-   <div className="ask-row palette">
+   {draw.length>0&&<div className="ask-row palette">
     {['#ff514b','#ffa828','#16b987','#4788ff','#ffffff','#191919'].map(s=><button aria-label={s} key={s} style={{background:s}} onClick={()=>setColor(s)}/>)}
     <input aria-label="颜色" type="color" value={color} onChange={e=>setColor(e.target.value)}/>
     <input aria-label="粗细" type="range" min="1" max="12" value={size} onChange={e=>setSize(+e.target.value)}/>
-    {error}
-   </div>
+   </div>}
+   {error}
   </div>
  </div>
 }

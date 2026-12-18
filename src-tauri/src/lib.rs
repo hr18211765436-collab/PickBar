@@ -936,7 +936,8 @@ fn present_toolbar_for_selection(app: &AppHandle, payload: SelectionPayload) {
 
     windows::apply_theme_to_all_windows(app, &cfg.theme);
 
-    let visible_count = cfg.enabled_actions.len().max(1);
+    let visible_count = cfg.enabled_actions.len();
+    if visible_count == 0 { windows::hide_toolbar(app); return; }
     let width = (visible_count as f64 * 36.0 + 60.0).clamp(180.0, 520.0);
     let height = 46.0;
 

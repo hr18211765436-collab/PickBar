@@ -5,7 +5,7 @@ import { MessageSquareText, AlignLeft, Copy, Languages, Lightbulb, Search, Spark
 import { speakText, stopSpeaking } from '../lib/speech'
 import { ALL_ACTIONS, AppConfig, SelectionPayload, applyResolvedTheme } from '../types'
 
-const ACTION_ICON: Record<string, JSX.Element> = {
+export const ACTION_ICON: Record<string, JSX.Element> = {
   ask: <MessageSquareText size={16} />,
   translate: <Languages size={14} />,
   explain: <Lightbulb size={14} />,
@@ -56,21 +56,8 @@ export function ToolbarView() {
 
   const actions = useMemo(() => {
     const enabled = config?.enabledActions ?? ['translate', 'explain', 'summarize', 'polish', 'copy']
-    const list = ALL_ACTIONS.filter((a) => enabled.includes(a.id))
-    // In editable inputs (like Doubao edit mode), prioritize Polish & Translate up front
-    if (selection?.editable) {
-      const priority = ['polish', 'translate']
-      return [...list].sort((a, b) => {
-        const pa = priority.indexOf(a.id)
-        const pb = priority.indexOf(b.id)
-        if (pa === -1 && pb === -1) return 0
-        if (pa === -1) return 1
-        if (pb === -1) return -1
-        return pa - pb
-      })
-    }
-    return list
-  }, [config, selection?.editable])
+    return enabled.flatMap(id=>ALL_ACTIONS.filter(action=>action.id===id))
+  }, [config])
 
   const handleAction = async (actionId: string) => {
     if (!selection?.text) return

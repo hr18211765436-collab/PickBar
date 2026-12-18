@@ -13,6 +13,7 @@ pub struct Profile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Center {
+    pub capture_actions: Option<Vec<String>>,
     pub profiles: Vec<Profile>,
     pub default_model: String,
     pub routes: HashMap<String, String>,
@@ -25,6 +26,7 @@ pub struct Center {
 impl Default for Center {
     fn default() -> Self {
         Self {
+            capture_actions: None,
             profiles: vec![],
             default_model: String::new(),
             routes: HashMap::new(),
@@ -63,7 +65,7 @@ impl AppConfig {
                     .profiles
                     .iter()
                     .find(|p| p.id == *id)
-                    .ok_or("模型已移除，请在任务分配中重新选择")?;
+                    .ok_or("模型已移除，请在划词工具或截图工具中重新选择")?;
                 if image && !profile.vision {
                     return Err("当前模型仅支持文字，请为图片任务选择支持图片的模型".into());
                 }

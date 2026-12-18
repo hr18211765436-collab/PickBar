@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Annotation } from '../components/Annotation'
 import { applyResolvedTheme } from '../types'
-import { ScreenCaptureSession } from '../types'
+import { AppConfig, ScreenCaptureSession } from '../types'
 
 interface Rect {
   x: number
@@ -12,6 +12,7 @@ interface Rect {
 }
 
 export function CaptureView() {
+  const [order,setOrder]=useState<string[]|null>()
   const [session, setSession] = useState<ScreenCaptureSession | null>(null)
   const [dragging, setDragging] = useState(false)
   const [rect, setRect] = useState<Rect | null>(null)
@@ -31,6 +32,7 @@ export function CaptureView() {
   useEffect(() => {
     document.body.className = 'view-capture'
     void invoke<string>('get_effective_theme').then(applyResolvedTheme)
+    void invoke<AppConfig>('get_config').then(cfg=>setOrder(cfg.center?.captureActions))
     invoke<ScreenCaptureSession | null>('get_capture_session').then((sess) => {
       if (!sess) {
         void invoke('cancel_screen_capture')
@@ -151,7 +153,7 @@ export function CaptureView() {
       )}
 
       {hasSelection && rect && !dragging && image.current && (
-        <Annotation rect={rect} image={image.current} disabled={submitting}
+        <Annotation order={order} rect={rect} image={image.current} disabled={submitting}
           onSubmit={submitAction} onCancel={()=>void invoke('cancel_screen_capture')} />
       )}
       {error && <div className="capture-guide-pill">{error}</div>}

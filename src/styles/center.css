@@ -39,3 +39,26 @@
 .settings-header{padding:10px}
 .sc-layout .field-row,.settings-header .btn-row{flex-wrap:wrap}
 }
+
+
+.bar-sample,.bar-list>div,.bar-grip,.bar-sample span{display:flex;align-items:center}
+.bar-sample,.bar-list:not(:empty){border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.bar-sample{min-height:48px;background:var(--surface-subtle);justify-content:center;flex-wrap:wrap;padding:6px;gap:2px}
+.bar-sample span{justify-content:center;width:30px;height:30px;border-radius:8px}
+.bar-sample span[title="关闭"]{border-left:1px solid var(--border);border-radius:0}
+.bar-list>div{padding:5px 10px;gap:10px;min-height:42px}
+.bar-list>div+div{border-top:1px solid var(--border)}
+.bar-grip{cursor:grab;touch-action:none;padding:7px;color:var(--text-secondary)}
+.bar-grip:active{cursor:grabbing}
+.bar-list button:disabled{opacity:.25;cursor:default}
+.bar-list .drop{background:var(--surface-subtle);box-shadow:inset 3px 0 var(--text)}
+
+.tool-options{display:flex;align-items:center;gap:8px}
+.tool-options select{color:var(--text);background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;padding:6px 10px;max-width:150px;font-size:13px}
+.tool-options .configured{border-color:var(--text-secondary);font-weight:600}
+.prompt-dialog{width:min(480px,94vw)}
+.prompt-dialog .sc-preview{max-height:130px;overflow:auto;margin-bottom:18px}
+@media(max-width:660px){
+ .bar-list>div{flex-wrap:wrap;gap:4px}
+ .tool-options{order:2;width:100%;padding-left:34px}
+}

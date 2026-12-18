@@ -218,17 +218,7 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
         .unwrap_or_default();
 
-    // Seamlessly migrate untouched v0.1.0 5-action default list to include search & speak
-    let legacy_default = ["translate", "explain", "summarize", "polish", "copy"];
-    if cfg.enabled_actions.len() == legacy_default.len()
-        && cfg
-            .enabled_actions
-            .iter()
-            .zip(legacy_default.iter())
-            .all(|(a, b)| a == b)
-    {
-        cfg.enabled_actions = AppConfig::default().enabled_actions;
-    }
+    // The ordered action list is user-managed, including an intentionally empty list.
     // Keep a user's preference for either legacy entry, without duplicate toolbar slots.
     let mut seen_ask = false;
     cfg.enabled_actions.retain_mut(|item| {

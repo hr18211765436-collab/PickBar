@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {ArrowUp,Plus,X,ScanLine,ImagePlus,Square,TextCursorInput,Volume2,Check} from 'lucide-react'
 import {ALL_ACTIONS,AppConfig,ResultOpenPayload} from '../types'
 import {choices,resolveModel} from '../lib/models'
-import {Annotation} from './Annotation'
+import {Annotation,captureOrder} from './Annotation'
 
 export type AskRef={kind:'text'|'image';value:string}
 const tasks=ALL_ACTIONS.filter(a=>!['ask','speak','copy'].includes(a.id))
@@ -55,8 +55,8 @@ export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming
  const [chosen,setChosen]=useState('')
  const hasImage=refs.some(r=>r.kind==='image')
  const modes=[{id:'ask',label:'对话'},...(hasImage?
-  Object.entries(imageTasks).filter(([id])=>id==='ocr_extract'||enabled.includes(id.slice(4))).map(([id,label])=>({id,label})):
-  tasks.filter(a=>enabled.includes(a.id)))]
+  captureOrder(config?.center?.captureActions).flatMap(id=>Object.entries(imageTasks).filter(([key])=>key===id).map(([key,label])=>({id:key,label}))):
+  enabled.flatMap(id=>tasks.filter(a=>a.id===id)))]
  const mode=modes.find(m=>m.id===(chosen||(lookup?'translate':'ask')))||modes[0]
  const needsVision=hasImage||(priorImage&&mode.id==='ask')
  const selected=backend||resolveModel(config,needsVision&&mode.id==='ask'?'image_ask':mode.id)
@@ -162,7 +162,7 @@ export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming
    <button disabled={!draft.trim()} onClick={()=>{setMenu(null);if(draft.trim()){setRefs(old=>[...old,{kind:'text',value:draft}]);setDraft('')}input.current?.focus()}}><TextCursorInput size={16}/>将输入内容转为引用</button>
   </div>}
   {editing&&<div className="ask-edit">
-   <Annotation standalone image={editing.image} rect={editing.rect} onCancel={()=>setEditing(undefined)}
+   <Annotation order={config?.center?.captureActions} standalone image={editing.image} rect={editing.rect} onCancel={()=>setEditing(undefined)}
     onSubmit={(_,value)=>{setRefs(old=>old.map((r,i)=>i===editing.index?{kind:'image',value}:r));setEditing(undefined)}}/>
   </div>}
  </div>
