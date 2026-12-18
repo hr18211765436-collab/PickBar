@@ -13,6 +13,8 @@ pub struct Profile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Center {
+    pub selection_layout: Vec<String>,
+    pub capture_layout: Vec<String>,
     pub capture_actions: Option<Vec<String>>,
     pub profiles: Vec<Profile>,
     pub default_model: String,
@@ -26,6 +28,8 @@ pub struct Center {
 impl Default for Center {
     fn default() -> Self {
         Self {
+            selection_layout: Vec::new(),
+            capture_layout: Vec::new(),
             capture_actions: None,
             profiles: vec![],
             default_model: String::new(),

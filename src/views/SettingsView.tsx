@@ -303,7 +303,7 @@ export function SettingsView() {
       <div className="sc-layout">
        <nav>{tabs.map(([id,name,Icon])=><button key={id} title={name} aria-label={name} aria-current={activeTab===id?'page':undefined} onClick={()=>go(id)}><Icon size={17}/><span>{name}</span></button>)}</nav>
        <main className="settings-scroll" key={activeTab}>
-        <h2>{tabs.find(t=>t[0]===activeTab)?.[1]}</h2>
+        {activeTab!=='capture'&&<h2>{tabs.find(t=>t[0]===activeTab)?.[1]}</h2>}
         {activeTab!=='history'?<>
         {(activeTab==='words'||activeTab==='capture')&&<ToolbarSettings capture={activeTab==='capture'} config={config} save={patchConfig}/>}
         <SettingsCenter page={activeTab} cfg={config} go={go} save={patchConfig}/>

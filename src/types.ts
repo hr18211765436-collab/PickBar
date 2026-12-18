@@ -9,6 +9,8 @@ export interface OpenAiConfig {
 
 export type Profile = {id:string;name:string;vision:boolean;api:OpenAiConfig}
 export type Center = {
+  selectionLayout?:string[]
+  captureLayout?:string[]
   captureActions?:string[]|null
   profiles:Profile[]
   defaultModel:string
