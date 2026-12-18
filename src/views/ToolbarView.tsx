@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { MessageSquareText, AlignLeft, Copy, Languages, Lightbulb, Search, Sparkles, Volume2, X } from 'lucide-react'
+import { GripVertical, MessageSquareText, AlignLeft, Copy, Languages, Lightbulb, Search, Sparkles, Volume2, X } from 'lucide-react'
 import { speakText, stopSpeaking } from '../lib/speech'
-import { ALL_ACTIONS, AppConfig, SelectionPayload, applyResolvedTheme } from '../types'
+import { DEFAULT_SELECTION_ACTIONS, ALL_ACTIONS, AppConfig, SelectionPayload, applyResolvedTheme } from '../types'
 
 export const ACTION_ICON: Record<string, JSX.Element> = {
   ask: <MessageSquareText size={16} />,
@@ -55,7 +56,7 @@ export function ToolbarView() {
   }, [])
 
   const actions = useMemo(() => {
-    const enabled = config?.enabledActions ?? ['translate', 'explain', 'summarize', 'polish', 'copy']
+    const enabled = config?.enabledActions ?? DEFAULT_SELECTION_ACTIONS
     return enabled.flatMap(id=>ALL_ACTIONS.filter(action=>action.id===id))
   }, [config])
 
@@ -86,6 +87,13 @@ export function ToolbarView() {
   return (
     <div className="toolbar-shell">
       <div className="toolbar-pill" role="toolbar" aria-label="即问工具栏">
+        <button type="button" className="selection-grip" title="拖动工具栏" aria-label="拖动工具栏"
+          onMouseDown={e=>{
+            e.preventDefault()
+            if(e.button===0)void getCurrentWindow().startDragging()
+          }}>
+          <GripVertical size={15}/>
+        </button>
         {actions.map((act, idx) => {
           const isFeatured =
             (selection?.editable && act.id === 'polish') ||
@@ -99,8 +107,7 @@ export function ToolbarView() {
               onClick={() => void handleAction(act.id)}
               aria-label={act.label} title={act.label}
             >
-              {ACTION_ICON[act.id]}
-
+              {ACTION_ICON[act.id]}<span>{act.label}</span>
             </button>
           )
         })}

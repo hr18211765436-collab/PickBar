@@ -948,8 +948,9 @@ fn present_toolbar_for_selection(app: &AppHandle, payload: SelectionPayload) {
 
     let visible_count = cfg.enabled_actions.len();
     if visible_count == 0 { windows::hide_toolbar(app); return; }
-    let width = (visible_count as f64 * 36.0 + 60.0).clamp(180.0, 520.0);
-    let height = 46.0;
+    // Each labeled action is 56px + 2px gap. Reserve space for grip, divider, close and padding.
+    let width = visible_count as f64 * 58.0 + 78.0;
+    let height = 48.0;
 
     let _ = app.emit("toolbar:selection", &payload);
     windows::position_near_cursor(app, "toolbar", payload.x, payload.y, width, height, true, false);

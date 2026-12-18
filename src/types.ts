@@ -129,6 +129,7 @@ export interface ActionMeta {
   shortLabel: string
 }
 
+export const DEFAULT_SELECTION_ACTIONS = ['translate','explain','ask','speak','copy']
 export const ALL_ACTIONS: ActionMeta[] = [
   { id: 'translate', label: '翻译', shortLabel: '翻译' },
   { id: 'explain', label: '解释', shortLabel: '解释' },

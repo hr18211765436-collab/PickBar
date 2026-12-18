@@ -114,9 +114,7 @@ impl Default for AppConfig {
                 "translate".to_string(),
                 "explain".to_string(),
                 "ask".to_string(),
-                "summarize".to_string(),
-                "search".to_string(),
-                "polish".to_string(),
+                "speak".to_string(),
                 "copy".to_string(),
             ],
             excluded_apps: vec![

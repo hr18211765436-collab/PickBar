@@ -16,7 +16,7 @@ p.on('request',req=>{
 await p.evaluateOnNewDocument(()=>{
  const listeners={},calls=window.calls=[]
  window.fire=(ev,payload)=>listeners[ev]({payload})
- window.__TAURI_INTERNALS__={transformCallback:f=>f,invoke:async(cmd,a)=>{
+ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:new URLSearchParams(location.search).get("view")}},transformCallback:f=>f,invoke:async(cmd,a)=>{
   calls.push({cmd,a})
   if(cmd==='plugin:event|listen'){listeners[a.event]=a.handler;return 1}
   if(cmd==='get_effective_theme')return 'light'
@@ -43,6 +43,20 @@ assert.equal(await ev("document.querySelectorAll('.toolbar-btn .lucide-plus').le
 await ev("fire('config:changed',{...cfg,enabledActions:['copy','translate','polish']});fire('toolbar:selection',{editable:true,text:'demo'})")
 await p.waitForFunction("document.querySelector('.toolbar-btn').title==='复制'")
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.toolbar-btn'),b=>b.title)"),['复制','翻译','润色'])
+const toolbarActions=['translate','explain','ask','speak','copy','summarize','search','polish']
+for(const count of [1,8,5]){
+ await p.setViewport({width:count*58+78,height:48})
+ await p.evaluate(enabledActions=>fire('config:changed',{...cfg,enabledActions}),toolbarActions.slice(0,count))
+ await p.waitForFunction(n=>document.querySelectorAll('.toolbar-btn').length===n,{},count)
+ assert(await ev("Array.from(document.querySelectorAll('.toolbar-pill,.toolbar-pill button')).every(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&el.scrollWidth<=el.clientWidth})"))
+}
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.toolbar-btn'),b=>b.innerText.trim())"),['翻译','解释','引用','朗读','复制'])
+if(process.env.CENTER)await p.screenshot({path:'src-tauri/target/selection-pill.png'})
+await p.click('.selection-grip')
+assert(await ev("calls.some(c=>c.cmd==='plugin:window|start_dragging'&&c.a.label==='toolbar')"))
+assert(!await ev("calls.some(c=>['trigger_toolbar_action','hide_toolbar_window'].includes(c.cmd))"))
+await p.click('.toolbar-btn[title=复制]')
+assert(await ev("calls.some(c=>c.cmd==='trigger_toolbar_action'&&c.a.req.text==='demo'&&c.a.req.action==='copy')"))
 await view('capture',1024,768)
 await p.waitForFunction("calls.some(c=>c.cmd==='show_capture_window')")
 const drag=async(x,y,u,v)=>{await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(u,v,{steps:7});await p.mouse.up()}
@@ -399,6 +413,8 @@ assert.deepEqual((await labels()).slice(0,3),['箭头','矩形','画笔'])
 assert.deepEqual(await ev('cfg.enabledActions'),['translate','ask'])
 await nav('划词工具')
 assert.deepEqual(await labels(),['翻译','引用','关闭'])
+await p.click('[title=恢复工具栏默认布局]')
+assert.deepEqual(await labels(),['翻译','解释','引用','朗读','复制','关闭'])
 await nav('截图工具')
 assert.equal((await labels())[0],'箭头')
 await annotationTab()

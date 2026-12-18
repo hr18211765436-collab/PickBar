@@ -1454,6 +1454,12 @@ body.view-capture #root {
 :root[data-theme=dark]{--accent:#eee;--accent-hover:#ddd;--accent-soft:#38383d;--surface:#232427;--surface-solid:#232427;--surface-subtle:#303136;--text:#fafafa;--border:#393a40}
 .toolbar-pill,.result-card,.ask-tools{animation:none;backdrop-filter:none}
 .toolbar-btn{justify-content:center;width:32px;padding:0}
+.toolbar-shell .toolbar-btn,.selection-sample span:not([title="关闭"]){width:56px;gap:4px;font-size:12.5px;white-space:nowrap}
+.toolbar-shell .toolbar-pill{flex:none}
+.selection-grip{display:grid;place-items:center;width:18px;height:30px;padding:0;border:0;border-radius:6px;color:var(--text-muted);background:transparent;cursor:grab}
+.selection-grip:hover{background:var(--surface-subtle);color:var(--text)}
+.selection-grip:active{cursor:grabbing}
+.selection-sample>svg{color:var(--text-muted)}
 .toolbar-btn.featured:hover,.btn-primary{color:var(--surface-solid)}
 .result-card{border-radius:16px}
 .result-header,.result-footer,.source-strip,.vision-thumb-strip{flex-shrink:0}

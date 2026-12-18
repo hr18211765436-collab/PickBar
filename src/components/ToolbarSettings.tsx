@@ -1,13 +1,13 @@
 import {useRef,useState} from 'react'
 import {GripVertical,RotateCcw,X} from 'lucide-react'
 import {choices,resolveModel,tasks} from '../lib/models'
-import {ALL_ACTIONS,AppConfig} from '../types'
+import {DEFAULT_SELECTION_ACTIONS,ALL_ACTIONS,AppConfig} from '../types'
 import {ACTION_ICON} from '../views/ToolbarView'
 import {captureItems,captureOrder} from './Annotation'
 
 const selection=ALL_ACTIONS.map(({id,label})=>({id,label,icon:ACTION_ICON[id]}))
 const screenshot=captureItems.map(({id,label,Icon})=>({id,label,icon:<Icon size={16}/>}))
-const defaults=['translate','explain','ask','summarize','search','polish','copy']
+
 
 export function ToolbarSettings({config,save,capture}:{capture:boolean;config:AppConfig;save:(cfg:AppConfig)=>Promise<void>}){
  const c=config.center
@@ -102,10 +102,11 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
   </div></div>}
   <div className="sc-row">
    <button className="btn" onClick={()=>editPrompt('global')}>全局提示词</button>
-   <button className="btn" title="恢复工具栏默认布局" onClick={()=>update(capture?captureOrder():defaults)}><RotateCcw size={14}/>恢复默认布局</button>
+   <button className="btn" title="恢复工具栏默认布局" onClick={()=>update(capture?captureOrder():DEFAULT_SELECTION_ACTIONS)}><RotateCcw size={14}/>恢复默认布局</button>
   </div>
-  <div className="bar-sample" aria-label="工具栏预览">
-   {items.map(a=><span key={a.id} title={a.label}>{a.icon}</span>)}
+  <div className={capture?'bar-sample':'bar-sample selection-sample'} aria-label="工具栏预览">
+   {!capture&&items.length>0&&<GripVertical size={15} aria-hidden="true"/>}
+   {items.map(a=><span key={a.id} title={a.label}>{a.icon}{!capture&&a.label}</span>)}
    {!capture&&!items.length?'划词工具栏已隐藏':<span title="关闭"><X size={15}/></span>}
   </div>
   {!capture&&<p>拖动左侧手柄调整顺序。关闭全部工具将隐藏划词栏。</p>}
