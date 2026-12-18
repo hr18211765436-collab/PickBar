@@ -311,7 +311,7 @@ pub fn open_settings_window(app: &AppHandle, theme_pref: &str) {
             WebviewUrl::App("index.html?view=settings".into()),
         )
         .title("即问 AskNow · 设置")
-        .inner_size(580.0, 660.0)
+        .inner_size(940.0, 690.0)
         .min_inner_size(490.0, 520.0)
         .center()
         .resizable(true)

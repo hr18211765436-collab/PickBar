@@ -1,3 +1,4 @@
+mod center;
 mod config;
 mod diag;
 mod doubao;
@@ -787,6 +788,12 @@ fn add_to_question(app: &AppHandle, kind: &str, value: String, anchor: (i32,i32)
     Ok("added".into())
 }
 
+#[tauri::command]
+fn restore_conversation(app: AppHandle, id: String) {
+    windows::position_center_active_monitor(&app, "result", 400.0, 540.0);
+    let _ = app.emit_to("result", "conversation:restore", id);
+}
+
 fn open_ask(app: &AppHandle) {
     windows::hide_toolbar(app);
     windows::position_center_active_monitor(app, "result", 400.0, 380.0);
@@ -799,7 +806,7 @@ fn open_ask(app: &AppHandle) {
 
 #[tauri::command]
 fn ask_question(app: AppHandle, state: State<'_, AppState>, request_id: String,
-    question: String, reference: String, image: Option<String>, backend: config::BackendKind,
+    question: String, reference: String, image: Option<String>, backend: config::BackendKind, model_id: Option<String>,
     action: Option<String>, target_lang: Option<String>,
 ) -> Result<(), String> {
     let action = action.unwrap_or_else(|| "ask".into());
@@ -810,6 +817,11 @@ fn ask_question(app: AppHandle, state: State<'_, AppState>, request_id: String,
     }
     let mut cfg = state.config.lock().unwrap().clone();
     cfg.backend = backend;
+    // The composer has resolved the task default or an explicit per-chat selection.
+    if let Some(id) = model_id {
+        cfg.center.routes.clear();
+        cfg.center.default_model = id;
+    }
     let lang = if image.is_some() && action == "ocr_translate" {
         vision_target(target_lang.as_deref(), &cfg.default_target_lang)
     } else {
@@ -1295,7 +1307,7 @@ pub fn run() {
 
             // First-run onboarding: if Doubao isn't logged in and no OpenAI key configured, lazily open Settings
             let has_openai_key = !cfg.openai.api_key.trim().is_empty();
-            if !is_logged_in && !has_openai_key {
+            if !is_logged_in && !has_openai_key && cfg.center.profiles.is_empty() {
                 windows::open_settings_window(&handle, &cfg.theme);
             }
 
@@ -1327,6 +1339,7 @@ pub fn run() {
             submit_screen_capture,
             ask_question,
             rerun_vision_action,
+            restore_conversation,
             open_quick_input,
             list_history,
             toggle_history_star,

@@ -698,7 +698,7 @@ pub async fn run_ai_stream(
     bypass_cache: bool,
 ) {
     let mut cancel_rx = rt.register_new_cancel_token();
-    let prompt = build_action_prompt(&action, &text, &target_lang, followup.as_deref());
+
 
     let emit = |payload: StreamEventPayload| {
         let _ = app.emit("ai:stream", payload);
@@ -714,9 +714,26 @@ pub async fn run_ai_stream(
         error: None,
     });
 
+    let mut cfg = cfg;
+    let mut prompt = build_action_prompt(&action, &text, &target_lang, followup.as_deref());
+    let system = match cfg.prepare_task(&action, false, prompt.system.clone()) {
+        Ok(prompt) => prompt,
+        Err(message) => {
+            emit(StreamEventPayload {
+                request_id, kind: "error".into(), text: None, channel: None,
+                conversation_id: None, error_code: Some("model".into()), error: Some(message),
+            });
+            return;
+        }
+    };
+    if system != prompt.system {
+        // Native shortcuts bypass the system prompt.
+        prompt.ability_type = None;
+        prompt.system = system;
+    }
     // 0ms instant hit from in-memory LRU cache for repeated lookups / language switches
     let is_cacheable = followup.is_none() && !bypass_cache && action != "search";
-    let cache_key = format!("{:?}|{}|{}|{}", cfg.backend, action, target_lang, text.trim());
+    let cache_key = format!("{:?}", (&cfg.backend, &cfg.openai.base_url, &cfg.openai.model, &action, &target_lang, &prompt.system, &prompt.user));
     if is_cacheable {
         if let Some(cached) = rt.cache_get(&cache_key) {
             emit(StreamEventPayload {
@@ -1936,6 +1953,17 @@ pub async fn run_vision_stream(
         error: None,
     });
 
+    let mut cfg = cfg;
+    let prompt_text = match cfg.prepare_task(&action, true, build_vision_prompt(&action, &target_lang, followup.as_deref())) {
+        Ok(prompt) => prompt,
+        Err(message) => {
+            emit(StreamEventPayload {
+                request_id, kind: "error".into(), text: None, channel: None,
+                conversation_id: None, error_code: Some("model".into()), error: Some(message),
+            });
+            return;
+        }
+    };
     let Some(cached_img) = rt.last_vision.lock().unwrap().clone() else {
         emit(StreamEventPayload {
             request_id,
@@ -1949,7 +1977,7 @@ pub async fn run_vision_stream(
         return;
     };
 
-    let prompt_text = build_vision_prompt(&action, &target_lang, followup.as_deref());
+
 
     if cfg.backend == BackendKind::OpenAiCompatible {
         match stream_openai_vision(

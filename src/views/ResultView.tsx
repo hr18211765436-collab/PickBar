@@ -8,14 +8,16 @@ import {
 import {Composer,AskRef,combine,imageTasks,textTasks} from '../components/Composer'
 import {SimpleMarkdown} from '../lib/markdown'
 import {speakText,stopSpeaking} from '../lib/speech'
-import {AppConfig,BackendKind,HistoryItem,ResultOpenPayload,StreamEventPayload,TARGET_LANGUAGES,applyResolvedTheme} from '../types'
+import {choices,resolveModel} from '../lib/models'
+import {Turn,Summary,saveConversation,loadConversation,listConversations,watchHistory} from '../lib/conversations'
+import {AppConfig,HistoryItem,ResultOpenPayload,StreamEventPayload,TARGET_LANGUAGES,applyResolvedTheme} from '../types'
 
 const labels:Record<string,string>={...textTasks,...imageTasks}
 const channels:Record<string,string>={
  doubao_http:'豆包直连',doubao_vision:'豆包识图',doubao_webview:'豆包网页通道',
  cache:'本地缓存',history:'查词历史',openai:'自定义兼容 API',doubao:'豆包'
 }
-type Turn={refs:AskRef[];id:string;question:string;answer:string;action:string;lang:string;channel:string}
+
 const translation=(task:string)=>task==='translate'||task==='ocr_translate'
 function sourceLang(text:string){
  if(/[ぁ-ヿ]/.test(text))return '日语'
@@ -42,12 +44,42 @@ export function ResultView(){
  const [copied,setCopied]=useState('')
  const [more,setMore]=useState('')
  const [speaking,setSpeaking]=useState('')
- const [backend,setBackend]=useState<BackendKind>('doubao')
+ const [backend,setBackend]=useState('')
  const config=useRef<AppConfig>()
- const previous=useRef<BackendKind>()
+ const previous=useRef<string>()
  const [enabled,setEnabled]=useState<string[]>([])
  const [expanded,setExpanded]=useState('')
- const [model,setModel]=useState('自定义 API')
+ const [settings,setSettings]=useState<AppConfig>()
+ const [conversations,setConversations]=useState<Summary[]>([])
+ const conversation=useRef({id:crypto.randomUUID() as string,saved:false,dirty:false})
+ const historyError=()=>setErrorInfo({code:'history',message:'无法读写本地对话，请检查磁盘空间。'})
+ function refreshConversations(){
+  void listConversations(config.current?.center?.days??30).then(setConversations).catch(historyError)
+ }
+ async function restore(id:string){
+  try{
+   const rows=await loadConversation(id)
+   if(!rows?.length){refreshConversations();return}
+   if((current.current||document.querySelector<HTMLTextAreaElement>('.ask-composer textarea')?.value||document.querySelector('.ask-refs'))&&!confirm('恢复对话将替换当前草稿或中止生成，继续吗？'))return
+   if(current.current)stop()
+   open({requestId:crypto.randomUUID(),mode:'text',action:'ask',text:'',targetLang:'auto',editable:false,isWord:false})
+   conversation.current={id,saved:true,dirty:false}
+   setTurns(rows);previous.current=rows.at(-1)?.modelId
+  }catch{historyError()}
+ }
+ useEffect(()=>{
+  const log=conversation.current
+  if(active||!log.dirty)return
+  log.dirty=false
+  const entries=turns.filter(t=>t.answer&&t.recordable!==false)
+  if(!log.saved&&!entries.some(t=>t.question)&&entries.length<2)return
+  const create=!log.saved
+  if(!config.current?.center?.record)return
+  log.saved=!!entries.length
+  void saveConversation(log.id,entries,create).catch(()=>{log.saved=false;historyError()})
+ },[active,turns])
+ useEffect(()=>watchHistory(refreshConversations),[])
+
  const body=useRef<HTMLDivElement>(null)
  const streaming=!!active
  const lookup=session?.mode==='input'&&!turns.length&&!refs.length
@@ -69,25 +101,28 @@ export function ResultView(){
   setSession(s?{...s,text:'',imageDataUrl:null}:null)
   const initial=s&&s.action!=='ask'&&(s.mode!=='input'||s.text)
   setRefs(s&&!initial?initialRefs(s):[])
-  setTurns(initial?[{refs:initialRefs(s),id:s.requestId,question:'',answer:history?.resultText||'',action:s.action,
+  setTurns(initial?[{recordable:config.current?.center?.record,modelId:resolveModel(config.current,s.action),refs:initialRefs(s),id:s.requestId,question:'',answer:history?.resultText||'',action:s.action,
     lang:s.targetLang,channel:history?'history':''}]:[])
   track(initial&&!history?s.requestId:'')
-  setBackend(config.current?.backend||'doubao')
-  previous.current=undefined
+  setBackend('')
+  conversation.current={id:crypto.randomUUID(),saved:false,dirty:false}
+  previous.current=initial?resolveModel(config.current,s.action):undefined
   if(!s)setPinned(false)
  }
  useEffect(()=>{
   document.body.className='view-transparent'
   void invoke<string>('get_effective_theme').then(applyResolvedTheme)
   function configure(cfg:AppConfig){
-   if(!config.current||config.current.backend!==cfg.backend)setBackend(cfg.backend)
-   setEnabled(cfg.enabledActions);config.current=cfg;setModel(cfg.openai.model||'自定义 API')
+   setSettings(cfg)
+   setBackend(old=>choices(cfg).some(m=>m.id===old)?old:'')
+   setEnabled(cfg.enabledActions);config.current=cfg;refreshConversations()
   }
   void invoke<AppConfig>('get_config').then(configure)
   const listeners=[
    listen<string>('theme:resolved',e=>applyResolvedTheme(e.payload)),
    listen<AppConfig>('config:changed',e=>configure(e.payload)),
    listen<ResultOpenPayload>('result:open',e=>open(e.payload)),
+   listen<string>('conversation:restore',e=>void restore(e.payload)),
    listen('ask:reset',()=>open(null)),
    listen<AskRef>('ask:add',({payload})=>{
     setHistoryOpen(false)
@@ -102,6 +137,7 @@ export function ResultView(){
     }
     if(p.kind==='status')setStatus(p.text||'')
     if(p.kind==='delta')setStatus('')
+    if(p.kind==='done'&&config.current?.center?.record)conversation.current.dirty=true
     if(p.kind==='done'||p.kind==='error')track('')
     if(p.kind==='error')setErrorInfo({code:p.errorCode||'api_error',message:p.error||'请求失败',id:p.requestId})
    })
@@ -140,11 +176,19 @@ export function ResultView(){
    setErrorInfo({code:'reference',message:'请先添加此模式需要的材料。'})
    return false
   }
-  if((previous.current||config.current?.backend||'doubao')!==backend&&!confirm('即将把本次材料发送给切换后的服务商，继续吗？'))return false
+  const task=chat&&images.length?'image_ask':action
+  const assigned=resolveModel(config.current,task)
+  const modelId=backend||assigned
+  const profile=choices(config.current).find(m=>m.id===modelId)
+  if(!profile||(images.length&&!profile.vision)){
+   setErrorInfo({code:'model',message:'请先选择可用的模型，图片对话需要支持图片输入。'})
+   return false
+  }
+  if((previous.current||assigned)!==modelId&&!confirm('即将把本次材料发送给切换后的服务商，继续吗？'))return false
   const id=crypto.randomUUID()
   const lang=language||(config.current?.defaultTargetLang&&config.current.defaultTargetLang!=='auto'
     ?config.current.defaultTargetLang:action==='ocr_translate'?'auto':!images.length&&sourceLang(texts.join(''))==='中文'?'en':'zh')
-  const turn:Turn={refs:materials,id,action,question:chat?draft:'',answer:'',lang,channel:''}
+  const turn:Turn={recordable:config.current?.center?.record,modelId,refs:materials,id,action,question:chat?draft:'',answer:'',lang,channel:''}
   const context=prior.map(t=>[
    ...t.refs.filter(r=>r.kind==='text').map(r=>r.value),
    '用户：'+(t.question||labels[t.action]||t.action),'助手：'+t.answer
@@ -155,8 +199,8 @@ export function ResultView(){
    const image=await combine(images)
    if(current.current!==id)return false
    setTurns(old=>index===old.length?[...old,turn]:old.map((t,i)=>i===index?turn:t))
-   previous.current=backend
-   await invoke('ask_question',{requestId:id,question:turn.question,reference,image,backend,action,targetLang:lang})
+   previous.current=modelId
+   await invoke('ask_question',{requestId:id,question:turn.question,reference,image,modelId,backend:modelId==='doubao'?'doubao':'open_ai_compatible',action,targetLang:lang})
    if(!retry)setRefs(old=>old.filter(ref=>!materials.includes(ref)))
    return true
   }catch(e){
@@ -206,6 +250,10 @@ export function ResultView(){
       setMore('')
       if(errorInfo?.id===t.id)setErrorInfo(null)
       if(expanded.startsWith(t.id+'-'))setExpanded('')
+      if(!config.current?.center?.record&&conversation.current.saved){
+       const id=conversation.current.id
+       void loadConversation(id).then(saved=>saved&&saveConversation(id,saved.filter(row=>row.id!==t.id),false)).catch(historyError)
+      }else conversation.current.dirty=true
       setTurns(old=>old.filter(v=>v.id!==t.id))
      }}><Trash2 size={15}/></button>
      <button className="icon-btn" title="更多"  aria-expanded={more===t.id} onClick={()=>setMore(more===t.id?'':t.id)}><MoreHorizontal size={17}/></button>
@@ -218,7 +266,7 @@ export function ResultView(){
    <div className="result-header" data-tauri-drag-region>
     <strong data-tauri-drag-region>即问</strong>
     <div className="result-tools">
-     <button className={historyOpen?'icon-btn active':'icon-btn'} title="最近查词历史与收藏" onClick={()=>{if(!historyOpen)void refreshHistory();setHistoryOpen(!historyOpen)}}><Clock size={14}/></button>
+     <button className={historyOpen?'icon-btn active':'icon-btn'} title="最近对话与查词历史" onClick={()=>{if(!historyOpen){void refreshHistory();refreshConversations()};setHistoryOpen(!historyOpen)}}><Clock size={14}/></button>
      <button className={pinned?'icon-btn active':'icon-btn'} title={pinned?'取消固定窗口':'固定窗口'} onClick={()=>{void invoke('set_result_pinned',{pinned:!pinned});setPinned(!pinned)}}><Pin size={14}/></button>
      <button className="icon-btn" title="关闭 (Esc)" onClick={()=>{stopSpeaking();void invoke('hide_result_window')}}><X size={15}/></button>
     </div>
@@ -226,6 +274,11 @@ export function ResultView(){
    <div className="result-body" ref={body}>
     {historyOpen?(
             <div className="history-drawer">
+              {conversations.length>0&&<><div className="history-drawer-head">最近对话</div>
+               {conversations.slice(0,10).map(c=><div className="history-mini-item" key={c.id} onClick={()=>void restore(c.id)}>
+                <div className="history-mini-main"><div className="history-mini-src">{c.title}</div>
+                 <div className="history-mini-res">{c.count} 轮 · {new Date(c.updated).toLocaleString()}</div></div>
+                {c.star&&<Star size={14}/>}</div>)}</>}
               <div className="history-drawer-head">
                 <span>最近查词与收藏（点击回看）</span>
                 <button
@@ -317,7 +370,7 @@ export function ResultView(){
    </div>
    <div className="result-footer" style={historyOpen?{display:'none'}:undefined}>
     <Composer enabled={enabled} session={session} refs={refs} setRefs={setRefs} streaming={streaming} answered={!!turns.length}
-     backend={backend} model={model} setBackend={setBackend} lookup={lookup} onSend={send} onStop={stop}
+     backend={backend} config={settings} priorImage={turns.some(t=>!!t.answer&&t.refs.some(r=>r.kind==='image'))} setBackend={setBackend} lookup={lookup} onSend={send} onStop={stop}
      onFail={message=>setErrorInfo({code:'api_error',message})} onSpeak={text=>speak('source',text)}/>
    </div>
   </div>

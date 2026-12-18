@@ -20,7 +20,11 @@ await p.evaluateOnNewDocument(()=>{
   calls.push({cmd,a})
   if(cmd==='plugin:event|listen'){listeners[a.event]=a.handler;return 1}
   if(cmd==='get_effective_theme')return 'light'
-  if(cmd==='get_config')return {backend:'doubao',openai:{model:'test'},enabledActions:['ask','translate']}
+  if(cmd==='update_config')return window.cfg=a.next
+  if(cmd==='list_history')return []
+  if(cmd==='get_config')return window.cfg={backend:'doubao',openai:{model:'test',apiKey:'',baseUrl:'https://example.invalid/v1'},enabledActions:['ask','translate'],
+   enabled:true,excludedApps:['app.exe'],shortcut:'Alt+D',askShortcut:'Alt+A',theme:'light',defaultTargetLang:'auto',doubaoTransport:'auto',
+   center:{profiles:[],defaultModel:'',routes:{},prompts:{},record:true,days:30}}
   if(cmd==='get_capture_session'){
    const c=document.createElement('canvas');c.width=innerWidth;c.height=innerHeight
    c.getContext('2d').fillRect(0,0,c.width,c.height)
@@ -221,6 +225,78 @@ await p.waitForSelector('.ask-refs img')
 await p.mouse.move(5,5)
 if(process.env.PREVIEW)await p.screenshot({path:'docs/draft-ask.png'})
 console.log('PASS: unified header, language, history of answers, text and image actions, removed refs, Alt+Q')
+await view('settings',940,690)
+const nav=async name=>{await p.waitForSelector('nav [title="'+name+'"]');await p.click('nav [title="'+name+'"]')}
+await p.waitForSelector('.sc-dark')
+if(process.env.CENTER)await p.screenshot({path:'src-tauri/target/center.png'})
+await p.click('.sc-dark')
+await p.type('[name="name"]','Demo')
+await p.type('[name="url"]','https://example.invalid/v1')
+await p.type('[name="model"]','demo')
+await p.click('dialog .sc-dark')
+await p.waitForFunction('cfg.center.profiles.length===1')
+const demo=await ev('cfg.center.profiles[0].id')
+await p.select('[aria-label="默认模型"]',demo)
+await nav('任务分配')
+assert(await ev("document.body.innerText.includes('当前任务无法发送')"))
+await p.select('[aria-label="OCR"]','doubao')
+assert.equal(await ev('cfg.center.routes.ocr_extract'),'doubao')
+await nav('提示词')
+await p.type('textarea','custom')
+await p.click('.sc-dark')
+assert.equal(await ev('cfg.center.prompts.global'),'custom')
+await nav('账号与接口')
+await p.click('.segment button:last-child')
+assert.equal(await ev("document.querySelector('input[type=password]').value"),'')
+await nav('通用设置')
+assert(await ev("document.body.innerText.includes('启用全局划词工具栏')"))
+await nav('应用黑名单')
+assert(await ev("document.body.innerText.includes('app.exe')"))
+await nav('历史与数据')
+await p.waitForSelector('.sc-link')
+await p.click('[title="收藏"]')
+await p.waitForSelector('[title="取消收藏"]')
+await p.click('.sc-link')
+const restored=await ev("calls.find(c=>c.cmd==='restore_conversation').a.id")
+await p.click('[aria-label="记录对话"]')
+assert.equal(await ev('cfg.center.record'),false)
+await nav('模型管理')
+await p.click('[title="删除模型"]')
+assert.equal(await ev('cfg.center.defaultModel'),'doubao')
+await p.setViewport({width:490,height:520})
+for(const name of await ev("Array.from(document.querySelectorAll('nav button'),b=>b.title)")){
+ await nav(name)
+ assert(await ev("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth+1"),name)
+}
+await view('result',400,530)
+await p.waitForSelector('.ask-composer')
+await p.evaluate(id=>fire('conversation:restore',id),restored)
+await p.waitForSelector('.answer-tools')
+assert(await ev("document.body.innerText.includes('测试回答')"))
+assert(await p.$('.sent-refs img'))
+await p.click('.delete-answer')
+await p.waitForFunction("!document.querySelector('.answer-turn')")
+await ev(`fire('config:changed',{...cfg,center:{...cfg.center,record:false,profiles:[{id:'p1',name:'Custom',vision:false}],routes:{ask:'p1'}}})`)
+await p.waitForFunction("document.querySelector('.model button').innerText.includes('Custom')")
+await p.type('.ask-composer textarea','Do not save')
+await p.keyboard.press('Enter')
+await p.waitForFunction("calls.some(c=>c.cmd==='ask_question'&&c.a.modelId==='p1')")
+await done((await last()).requestId,'not recorded')
+await view('settings',940,690)
+await nav('历史与数据')
+await p.waitForFunction("document.body.innerText.includes('暂无匹配的对话')")
+assert.equal((await p.$$('.sc-link')).length,0)
+assert.deepEqual(await p.evaluate(async()=>{
+ const db=await new Promise(resolve=>{
+  const req=indexedDB.open('asknow-conversations')
+  req.onsuccess=()=>resolve(req.result)
+ })
+ return Promise.all(['meta','turns'].map(store=>new Promise(resolve=>{
+  const req=db.transaction(store).objectStore(store).count()
+  req.onsuccess=()=>resolve(req.result)
+ })))
+}),[0,0])
+console.log('PASS: production settings, model routing, prompts, legacy controls, local image conversation restore')
 assert.deepEqual(errors,[])
 console.log('PASS: capture, annotation pixels, delayed send, multi-reference, model switch, context')
 } finally{await b.close()}

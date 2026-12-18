@@ -69,6 +69,8 @@ fn default_tts_voice() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
+    #[serde(default)]
+    pub center: crate::center::Center,
     pub enabled: bool,
     pub backend: BackendKind,
     pub doubao_transport: DoubaoTransport,
@@ -92,6 +94,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            center: Default::default(),
             enabled: true,
             backend: BackendKind::Doubao,
             doubao_transport: DoubaoTransport::Auto,

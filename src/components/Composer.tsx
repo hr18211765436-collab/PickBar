@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {ArrowUp,Plus,X,ScanLine,ImagePlus,Square,TextCursorInput,Volume2,Check} from 'lucide-react'
-import {ALL_ACTIONS,BackendKind,ResultOpenPayload} from '../types'
+import {ALL_ACTIONS,AppConfig,ResultOpenPayload} from '../types'
+import {choices,resolveModel} from '../lib/models'
 import {Annotation} from './Annotation'
 
 export type AskRef={kind:'text'|'image';value:string}
@@ -16,9 +17,10 @@ type Props={
  lookup:boolean
  answered:boolean
  streaming:boolean
- backend:BackendKind
- setBackend:(value:BackendKind)=>void
- model:string
+ backend:string
+ setBackend:(value:string)=>void
+ config?:AppConfig
+ priorImage:boolean
  onSend:(task:string,draft:string)=>Promise<boolean>
  onSpeak:(text:string)=>void
  onFail:(error:string)=>void
@@ -46,7 +48,7 @@ export async function combine(images:string[]){
  for(const im of all){ctx.drawImage(im,0,y);y+=im.height+8}
  return c.toDataURL()
 }
-export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming,backend,setBackend,model,onSend,onSpeak,onFail,onStop}:Props){
+export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming,backend,setBackend,config,priorImage,onSend,onSpeak,onFail,onStop}:Props){
  const [draft,setDraft]=useState('')
  const [menu,setMenu]=useState<'model'|'mode'|'add'|null>(null)
  const [preview,setPreview]=useState('')
@@ -56,17 +58,20 @@ export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming
   Object.entries(imageTasks).filter(([id])=>id==='ocr_extract'||enabled.includes(id.slice(4))).map(([id,label])=>({id,label})):
   tasks.filter(a=>enabled.includes(a.id)))]
  const mode=modes.find(m=>m.id===(chosen||(lookup?'translate':'ask')))||modes[0]
+ const needsVision=hasImage||(priorImage&&mode.id==='ask')
+ const selected=backend||resolveModel(config,needsVision&&mode.id==='ask'?'image_ask':mode.id)
+ const available=choices(config).filter(m=>!needsVision||m.vision)
  const toggle=(name:typeof menu)=>setMenu(old=>old===name?null:name)
  const canSend=!!draft.trim()||(mode.id!=='ask'&&refs.length>0)
  function picker(name:'model'|'mode',label:string,items:{id:string;label:string}[],value:string){
   const open=menu===name
   return <div className={'picker '+name}>
    <button type="button" aria-label={label} title={label} aria-expanded={open} aria-haspopup="menu"
-    onClick={()=>toggle(name)}><span>{items.find(i=>i.id===value)?.label}</span></button>
+    onClick={()=>toggle(name)}><span>{items.find(i=>i.id===value)?.label||'选择模型'}</span></button>
    {open&&<div className="picker-list" role="menu" aria-label={label}>
     {items.map(item=><button type="button" role="menuitemradio" key={item.id} aria-checked={item.id===value}
      onClick={()=>{
-      if(name==='model')setBackend(item.id as BackendKind)
+      if(name==='model')setBackend(item.id)
       else setChosen(item.id)
       setMenu(null);input.current?.focus()
      }}><span>{item.label}</span>{item.id===value&&<Check size={14}/>}</button>)}
@@ -140,7 +145,7 @@ export function Composer({enabled,refs,setRefs,session,lookup,answered,streaming
    onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void send()}}}/>
   <div className="ask-bottom">
    <button title="添加引用" onClick={()=>toggle('add')}><Plus size={18}/></button>
-   {picker('model','切换模型',[{id:'doubao',label:'豆包'},{id:'open_ai_compatible',label:model}],backend)}
+   {picker('model','切换模型',available,selected)}
    {picker('mode','工作模式',modes,mode.id)}
    <button className="chosen" disabled={!streaming&&!canSend} onClick={streaming?onStop:()=>void send()} title={streaming?'停止':'发送'}>{streaming?<Square size={14}/>:<ArrowUp size={18}/>}</button>
   </div>

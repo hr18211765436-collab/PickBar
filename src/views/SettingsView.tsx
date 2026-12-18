@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
-  Activity,
+  History, FileText, SlidersHorizontal, UserRound, Activity,
   BookMarked,
   CheckCircle2,
   ClipboardCopy,
@@ -29,6 +29,9 @@ import {
   Volume2,
   X
 } from 'lucide-react'
+import {SettingsCenter} from '../components/SettingsCenter'
+import {initialCenter} from '../lib/models'
+import '../styles/center.css'
 import { ShortcutRecorder } from '../components/ShortcutRecorder'
 import { speakText } from '../lib/speech'
 import {
@@ -78,7 +81,18 @@ const COMMON_EXCLUDED_PRESETS = [
 ]
 
 export function SettingsView() {
-  const [activeTab, setActiveTab] = useState<'general' | 'history'>('general')
+  const [activeTab,setActiveTab]=useState('models')
+  const pending=useRef(0)
+  const [api,setApi]=useState(false)
+  const tabs=[
+    ['models','模型管理',Sparkles],['routes','任务分配',SlidersHorizontal],['prompts','提示词',FileText],
+    ['account','账号与接口',UserRound],['general','通用设置',Sliders],['exclude','应用黑名单',ShieldBan],
+    ['data','历史与数据',History],['history','查词与生词本',BookMarked],['diag','诊断与版本',Stethoscope]
+  ] as const
+  function go(id:string){
+    setApi(id==='api')
+    setActiveTab(id==='api'?'account':id)
+  }
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [doubao, setDoubao] = useState<DoubaoStatus | null>(null)
   const [platform, setPlatform] = useState<PlatformInfo | null>(null)
@@ -112,14 +126,14 @@ export function SettingsView() {
   useEffect(() => {
     document.body.className = 'view-settings'
 
-    invoke<AppConfig>('get_config').then(setConfig)
+    invoke<AppConfig>('get_config').then(cfg=>setConfig({...cfg,center:cfg.center||initialCenter}))
     invoke<string>('get_effective_theme').then(applyResolvedTheme)
     invoke<DoubaoStatus>('get_doubao_status').then(setDoubao)
     invoke<PlatformInfo>('get_platform_info').then(setPlatform)
     void loadHistory('', false)
 
     const unCfg = listen<AppConfig>('config:changed', (ev) => {
-      setConfig(ev.payload)
+      if(!pending.current)setConfig(ev.payload)
     })
     const unTheme = listen<string>('theme:resolved', (ev) => {
       applyResolvedTheme(ev.payload)
@@ -155,16 +169,34 @@ export function SettingsView() {
 
   const patchConfig = async (next: AppConfig) => {
     setConfig(next)
+    pending.current++
     try {
       const saved = await invoke<AppConfig>('update_config', { next })
-      setConfig(saved)
+      if(pending.current===1)setConfig(saved)
       setSavingMsg('已保存')
       setTimeout(() => setSavingMsg(''), 1200)
     } catch (err) {
+      if(pending.current===1)setConfig(await invoke<AppConfig>('get_config').catch(()=>config))
       setSavingMsg(String(err))
+    } finally {
+      pending.current--
     }
   }
 
+  const updateAddress=(baseUrl:string,model=config?.openai.model||'')=>{
+    if(!config)return
+    const old=config.openai
+    let apiKey=old.apiKey
+    if(apiKey&&baseUrl!==old.baseUrl){
+      let same=false
+      try{same=new URL(old.baseUrl).origin===new URL(baseUrl).origin}catch{}
+      if(!same){
+        if(!confirm('更换服务地址需要清除旧接口密钥，继续吗？'))return
+        apiKey=''
+      }
+    }
+    void patchConfig({...config,openai:{baseUrl,model,apiKey}})
+  }
   const toggleAction = (id: string) => {
     if (!config) return
     const exists = config.enabledActions.includes(id)
@@ -258,12 +290,10 @@ export function SettingsView() {
     <div className="settings-page">
       <header className="settings-header">
         <div className="brand-row">
-          <div className="brand-badge">
-            <Sparkles size={18} />
-          </div>
+          <img width="34" height="34" src={new URL('../../src-tauri/icons/32x32.png',import.meta.url).href} alt=""/>
           <div>
             <div className="brand-title">即问 · AskNow</div>
-            <div className="brand-sub">超轻量跨平台 AI 划词 / 识图 / 查词 · 关闭设置即销毁释放内存</div>
+            <div className="brand-sub">设置中心</div>
           </div>
         </div>
         <div className="btn-row" style={{ alignItems: 'center' }}>
@@ -284,7 +314,7 @@ export function SettingsView() {
             title={`立即框选屏幕识图翻译 / OCR (${config.captureShortcut || 'Alt+S'})`}
           >
             <ScanText size={13} />
-            识图
+            截图
           </button>
           <button
             type="button"
@@ -298,28 +328,12 @@ export function SettingsView() {
         </div>
       </header>
 
-      {/* Top navigation tabs */}
-      <div className="settings-nav-bar">
-        <button
-          type="button"
-          className={`settings-nav-btn ${activeTab === 'general' ? 'active' : ''}`}
-          onClick={() => setActiveTab('general')}
-        >
-          <Sliders size={13} />
-          偏好与引擎设置
-        </button>
-        <button
-          type="button"
-          className={`settings-nav-btn ${activeTab === 'history' ? 'active' : ''}`}
-          onClick={() => setActiveTab('history')}
-        >
-          <BookMarked size={13} />
-          历史与生词本 ({historyList.length})
-        </button>
-      </div>
-
-      {activeTab === 'general' ? (
-        <main className="settings-scroll">
+      <div className="sc-layout">
+       <nav>{tabs.map(([id,name,Icon])=><button key={id} title={name} aria-label={name} aria-current={activeTab===id?'page':undefined} onClick={()=>go(id)}><Icon size={17}/><span>{name}</span></button>)}</nav>
+       <main className="settings-scroll" key={activeTab}>
+        <h2>{tabs.find(t=>t[0]===activeTab)?.[1]}</h2>
+        {activeTab!=='history'?<>
+        <SettingsCenter page={activeTab} cfg={config} go={go} save={patchConfig}/>
           {platform?.os === 'macos' && !platform.accessibilityTrusted && (
             <div className="notice-banner">
               <strong>macOS 权限提示：</strong>请前往「系统设置 → 隐私与安全性 → 辅助功能」勾选{' '}
@@ -327,14 +341,14 @@ export function SettingsView() {
             </div>
           )}
 
-          {/* Section 1: AI Backend */}
+          {activeTab==='account'&&<>
           <section className="card">
             <div className="card-title-row">
               <div className="card-title">
                 <Cpu size={15} />
-                AI 引擎通道
+                服务配置
               </div>
-              {config.backend === 'doubao' && (
+              {!api && (
                 <span className={`pill-badge ${doubao?.loggedIn ? 'ok' : 'warn'}`}>
                   {doubao?.loggedIn
                     ? doubao.workerWindowAlive
@@ -345,24 +359,25 @@ export function SettingsView() {
               )}
             </div>
 
+            <div className="field-desc">此处管理登录和接口参数。默认模型请在「模型管理」中选择。</div>
             <div className="segment">
               <button
                 type="button"
-                className={`segment-btn ${config.backend === 'doubao' ? 'active' : ''}`}
-                onClick={() => void patchConfig({ ...config, backend: 'doubao' })}
+                className={`segment-btn ${!api ? 'active' : ''}`}
+                onClick={() => setApi(false)}
               >
                 豆包账号扫码（免 API Key）
               </button>
               <button
                 type="button"
-                className={`segment-btn ${config.backend === 'open_ai_compatible' ? 'active' : ''}`}
-                onClick={() => void patchConfig({ ...config, backend: 'open_ai_compatible' })}
+                className={`segment-btn ${api ? 'active' : ''}`}
+                onClick={() => setApi(true)}
               >
                 自定义 OpenAI 兼容 API
               </button>
             </div>
 
-            {config.backend === 'doubao' ? (
+            {!api ? (
               <div className="doubao-box">
                 <div className="status-line">
                   {doubao?.loggedIn ? (
@@ -526,6 +541,7 @@ export function SettingsView() {
               </div>
             ) : (
               <div className="form-stack">
+                <label><input type="checkbox" checked={config.center.legacyVision!==false} onChange={e=>void patchConfig({...config,center:{...config.center,legacyVision:e.target.checked}})}/> 支持图片输入</label>
                 <div className="action-chips">
                   {OPENAI_PRESETS.map((p) => (
                     <button
@@ -533,10 +549,7 @@ export function SettingsView() {
                       type="button"
                       className={`chip ${config.openai.baseUrl === p.baseUrl ? 'active' : ''}`}
                       onClick={() =>
-                        void patchConfig({
-                          ...config,
-                          openai: { ...config.openai, baseUrl: p.baseUrl, model: p.model }
-                        })
+                        updateAddress(p.baseUrl,p.model)
                       }
                     >
                       {p.name}
@@ -550,10 +563,7 @@ export function SettingsView() {
                     className="text-input"
                     value={config.openai.baseUrl}
                     onChange={(e) =>
-                      void patchConfig({
-                        ...config,
-                        openai: { ...config.openai, baseUrl: e.target.value }
-                      })
+                      updateAddress(e.target.value)
                     }
                     placeholder="https://ark.cn-beijing.volces.com/api/v3"
                   />
@@ -595,7 +605,8 @@ export function SettingsView() {
             )}
           </section>
 
-          {/* Section 2: Selection, Voice & Shortcuts */}
+          </>}
+          {activeTab==='general'&&<>
           <section className="card">
             <div className="card-title-row">
               <div className="card-title">
@@ -764,7 +775,8 @@ export function SettingsView() {
             </div>
           </section>
 
-          {/* Section 3: App Blacklist */}
+          </>}
+          {activeTab==='exclude'&&<>
           <section className="card">
             <div className="card-title-row">
               <div className="card-title">
@@ -832,7 +844,8 @@ export function SettingsView() {
             </div>
           </section>
 
-          {/* Section 4: Diagnostics & Updates */}
+          </>}
+          {activeTab==='diag'&&<>
           <section className="card">
             <div className="card-title-row">
               <div className="card-title">
@@ -862,9 +875,8 @@ export function SettingsView() {
           <footer className="settings-footer">
             即问 AskNow v{platform?.version || '0.2.0'} ({platform?.os || 'desktop'}/{platform?.arch || ''}) · MIT Open Source · 关闭本窗口立即销毁释放内存
           </footer>
-        </main>
-      ) : (
-        <main className="settings-scroll">
+          </>}
+        </>:<>
           <section className="card">
             <div className="history-toolbar">
               <div className="history-search-box">
@@ -977,8 +989,9 @@ export function SettingsView() {
               ))
             )}
           </div>
-        </main>
-      )}
+        </>}
+       </main>
+      </div>
     </div>
   )
 }

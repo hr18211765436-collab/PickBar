@@ -7,7 +7,18 @@ export interface OpenAiConfig {
   model: string
 }
 
+export type Profile = {id:string;name:string;vision:boolean;api:OpenAiConfig}
+export type Center = {
+  profiles:Profile[]
+  defaultModel:string
+  routes:Record<string,string>
+  prompts:Record<string,string>
+  legacyVision:boolean
+  record:boolean
+  days:number
+}
 export interface AppConfig {
+  center:Center
   enabled: boolean
   backend: BackendKind
   doubaoTransport: DoubaoTransport
