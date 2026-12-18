@@ -79,6 +79,17 @@ select {
   color: inherit;
 }
 
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 /* ==================== Floating Toolbar ==================== */
 .toolbar-shell {
   width: 100%;

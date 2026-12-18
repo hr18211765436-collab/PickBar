@@ -18,3 +18,14 @@ html{scrollbar-gutter:stable}
 .scroll:empty{padding:0}
 .capture{user-select:none}
 #annotation{position:fixed;z-index:10;padding:0;margin:0;border:none;border-radius:0;outline:1px dashed white;box-shadow:0 0 0 2px #333;resize:none;background:#17181b35;white-space:pre-wrap;word-break:break-all;overflow:hidden}
+
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
