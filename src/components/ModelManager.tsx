@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import {Activity,Clipboard,Code,Eye,EyeOff,GripVertical,Pencil,Plus,Star,Trash2,X} from 'lucide-react'
+import {Activity,Code,Eye,EyeOff,GripVertical,Pencil,Plus,Star,Trash2,X} from 'lucide-react'
 import {invoke} from '@tauri-apps/api/core'
 import type {Account,AppConfig,Center,Profile,Probe} from '../types'
 import {choices,tasks} from '../lib/models'
@@ -111,6 +111,27 @@ function Editor({c,p,commit,close}:{c:Center;p:Profile|null;commit:Commit;close:
  function change(next:Account){
   set(next);show(false);reveal('');report(undefined);load(undefined);select([]);fail('');search('')
  }
+ // Reuse a saved credential by reference. A new key never overwrites the source model.
+ function reusable(provider:string,url?:string){
+  if(p)return
+  for(const id of c.order){
+   const profile=c.profiles.find(m=>m.id===id)
+   const saved=c.accounts.find(v=>v.id===profile?.account)
+   if(saved?.hasKey&&providerOf(saved)===provider&&(url===undefined||saved.baseUrl===url))return saved
+  }
+ }
+ function selectProvider(provider:string){
+  const saved=provider==='custom'?undefined:reusable(provider)
+  change(saved||{...empty(),provider,baseUrl:providers[provider][1]})
+ }
+ function updateUrl(baseUrl:string){
+  const provider=providerOf(a)
+  change(reusable(provider,baseUrl)||{...(p?a:empty()),provider,baseUrl,key:''})
+ }
+ function updateKey(key:string){
+  const next=!p&&original?{...empty(),provider:providerOf(a),baseUrl:a.baseUrl}:a
+  set({...next,key});report(undefined);load(undefined);select([]);reveal('')
+ }
  function choose(m:Metadata){
   identify(m.id);setCaps(capabilities(m));report(undefined)
  }
@@ -151,23 +172,20 @@ function Editor({c,p,commit,close}:{c:Center;p:Profile|null;commit:Commit;close:
   <form onSubmit={e=>{e.preventDefault();void run(submit)}}><fieldset disabled={busy}>
    <div className="sc-row"><h3>{p?'编辑模型':'添加模型'}</h3><button className="icon-btn" type="button" title="关闭" onClick={close}><X size={17}/></button></div>
    <div className="model-fields">
-    <label>服务商<select value={providerOf(a)} onChange={e=>{const provider=e.target.value;change({...empty(),provider,baseUrl:providers[provider][1]})}}>
+    <label>服务商<select value={providerOf(a)} onChange={e=>selectProvider(e.target.value)}>
      {Object.entries(providers).map(([id,[title]])=><option key={id} value={id}>{title}</option>)}</select></label>
-    <label>账号<select value={original?.id||''} onChange={e=>change(c.accounts.find(v=>v.id===e.target.value)||{...empty(),provider:providerOf(a),baseUrl:a.baseUrl})}>
-     <option value="">新建独立账号</option>{c.accounts.map((v,i)=><option key={v.id} value={v.id}>{i+1} · {c.profiles.find(m=>m.account===v.id)?.name} 的账号</option>)}</select></label>
    </div>
-   {shared.length>0&&<small>另有 {shared.length} 个模型共享此地址和密钥</small>}
-   <label>接口地址<input name="url" type="url" required placeholder="https://example.com/v1" value={a.baseUrl} onChange={e=>change({...a,baseUrl:e.target.value,key:''})}/></label>
+   {p&&shared.length>0&&<small>另有 {shared.length} 个模型共享此地址和密钥</small>}
+   <label>接口地址<input name="url" type="url" required placeholder="https://example.com/v1" value={a.baseUrl} onChange={e=>updateUrl(e.target.value)}/></label>
    <div>API Key<div className="sc-row">
-    <input aria-label="API Key" autoComplete="off" type={visible?'text':'password'} placeholder={a.hasKey&&a.key===undefined?'已保存':'未设置'} value={a.key??secret}
-     onChange={e=>{set({...a,key:e.target.value});report(undefined);load(undefined);select([]);reveal('')}}/>
+    <input aria-label="API Key" autoComplete="off" type={visible?'text':'password'} placeholder={a.hasKey&&a.key===undefined?'••••••••••••':'未设置'} value={a.key??secret}
+     onChange={e=>updateKey(e.target.value)}/>
     <button type="button" className="icon-btn" title={visible?'隐藏':'显示'} onClick={()=>void run(async()=>{
      if(!visible&&a.hasKey&&a.key===undefined)reveal(await invoke<string>('reveal_model_key',{id:a.id}))
      else reveal('')
      show(!visible)
     })}>{visible?<EyeOff size={16}/>:<Eye size={16}/>}</button>
-    <button type="button" className="icon-btn" title="粘贴" onClick={()=>void run(async()=>change({...a,key:(await navigator.clipboard.readText()).trim()}))}><Clipboard size={16}/></button>
-    <button type="button" className="icon-btn" title="清空" onClick={()=>change({...a,key:''})}><X size={16}/></button>
+    <button type="button" className="icon-btn" title="清空" onClick={()=>{updateKey('');show(false)}}><X size={16}/></button>
    </div></div>
    {original?.hasKey&&a.baseUrl!==original.baseUrl&&!a.key&&<small>地址已变更，保存将清除原密钥。</small>}
    <label htmlFor="model-id">模型 ID</label><div className="sc-row"><input id="model-id" name="model" aria-label="模型 ID" value={batch.length>1?'已选择 '+batch.length+' 个模型':model} readOnly={batch.length>1} placeholder="手动输入或获取模型" onChange={e=>{select([]);choose({id:e.target.value})}}/>
@@ -183,11 +201,16 @@ function Editor({c,p,commit,close}:{c:Center;p:Profile|null;commit:Commit;close:
       select(ids);choose(list.find(v=>v.id===ids[0])||{id:''})
      }}/>{m.id}</label>)}</div>}
    {batch.length<=1&&<><label>显示名称<input name="name" value={name} placeholder="默认使用模型 ID" onChange={e=>rename(e.target.value)}/></label>
-   <div className="model-flags">{(['vision','thinking','nonstream'] as const).map(k=><label key={k}><input type="checkbox" checked={k==='nonstream'?!caps[k]:caps[k]} onChange={()=>setCaps({...caps,[k]:!caps[k]})}/>{{vision:'图片输入',thinking:'思考',nonstream:'流式输出'}[k]}</label>)}</div></>}
+   <div className="model-flags">{(['vision','thinking','nonstream'] as const).map(k=>{
+    const enabled=k==='nonstream'?!caps[k]:caps[k]
+    const label={vision:'图片输入',thinking:'思考',nonstream:'流式输出'}[k]
+    return <label key={k}>{label}<button type="button" role="switch" aria-label={label} aria-checked={enabled}
+     className={'switch'+(enabled?' on':'')} onClick={()=>setCaps({...caps,[k]:!caps[k]})}/></label>
+   })}</div></>}
    {result&&<p role={result.ok?'status':'alert'}>{result.msg} · {result.ms} ms</p>}
    {error&&<p role="alert">{error}</p>}
    <div className="sc-row model-actions">
-    {p&&<button type="button" title="删除模型" className="icon-btn" disabled={c.defaultModel===p.id} onClick={()=>void run(()=>remove(p))}><Trash2 size={16}/></button>}
+    {p&&<button type="button" title="删除模型" className="icon-btn model-delete" disabled={c.defaultModel===p.id} onClick={()=>void run(()=>remove(p))}><Trash2 size={16}/></button>}
     <button type="button" className="btn" disabled={!model||!a.baseUrl||batch.length>1} onClick={()=>void run(async()=>report(await measure(()=>request(a,model.trim()))))}>测试连接</button>
     <span className="sc-grow"/><button type="button" className="btn" onClick={close}>取消</button>
     <button className="btn sc-dark">{busy?'处理中…':batch.length>1?'添加 '+batch.length+' 个模型':'保存'}</button>

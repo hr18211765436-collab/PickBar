@@ -14,12 +14,18 @@
 .model-editor fieldset{border:none;padding:0;margin:0;min-width:0}
 .model-editor label{margin:12px 0 0}
 .model-editor label+div{margin-top:10px}
-.model-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.model-fields{display:grid}
 .model-fields select{font:inherit;color:var(--text);background:var(--surface-solid);border:1px solid var(--border-strong);padding:9px;border-radius:9px;display:block;width:100%;margin-top:5px}
 .model-editor .sc-row input:not([type=checkbox]){min-width:0;margin:0}
 .model-editor .model-fields+small{display:block;margin-top:6px}
 .model-options{max-height:155px;overflow:auto;padding:4px 10px 10px;border:1px solid var(--border);border-radius:10px;margin-top:8px}
-.model-options label,.model-flags label{display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
-.model-flags{display:flex;gap:18px;flex-wrap:wrap}
+.model-editor .model-options label{display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
+.model-flags{display:grid;grid-template-columns:repeat(3,1fr);margin-top:16px;border-radius:10px;background:var(--surface-subtle);padding:12px 0}
+.model-editor .model-flags label{display:flex;margin:0;justify-content:center;gap:9px;cursor:pointer}
+.model-flags label+label{border-left:1px solid var(--border)}
+.model-editor .model-delete{color:var(--danger)}
+.model-editor .model-delete:hover{background:var(--danger-soft);color:var(--danger)}
+.model-editor input[aria-label="API Key"]::placeholder{letter-spacing:1px}
+@media(max-width:440px){.model-editor .model-flags label{flex-direction:column}}
 .model-editor .model-actions{margin-top:20px}
 @media(max-width:580px){.model-list>div{gap:3px}.model-list .model-logo{display:none}.model-list .model-dot{margin:0 2px}}
