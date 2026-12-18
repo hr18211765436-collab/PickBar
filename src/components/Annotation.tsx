@@ -21,7 +21,7 @@ const actions=[
  {id:'ocr_extract',label:'OCR',Icon:Ocr},
  {id:'ocr_translate',label:'翻译',Icon:Languages},
  {id:'ocr_explain',label:'解释',Icon:Lightbulb},
- {id:'ask',label:'添加到提问',Icon:MessageSquareText}
+ {id:'ask',label:'引用',Icon:MessageSquareText}
 ]
 const toolIds=['rect','arrow','line','pen','text','mosaic','number','move']
 export const captureItems=[

@@ -1,5 +1,5 @@
 import {useRef,useState} from 'react'
-import {ArrowLeft,ArrowRight,GripVertical,Plus,RotateCcw,X} from 'lucide-react'
+import {GripVertical,Plus,RotateCcw,X} from 'lucide-react'
 import {choices,resolveModel,tasks} from '../lib/models'
 import {ALL_ACTIONS,AppConfig} from '../types'
 import {ACTION_ICON} from '../views/ToolbarView'
@@ -12,6 +12,7 @@ const defaults=['translate','explain','ask','summarize','search','polish','copy'
 export function ToolbarSettings({config,save,capture}:{capture:boolean;config:AppConfig;save:(cfg:AppConfig)=>Promise<void>}){
  const c=config.center
  const models=choices(config)
+ const defaultId=c.defaultModel||config.backend
  const [prompt,selectPrompt]=useState('global')
  const [draft,setDraft]=useState('')
  const dialog=useRef<HTMLDialogElement>(null)
@@ -28,9 +29,9 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
   const name=tasks[key]
   return <span className="tool-options">
    <select aria-label={name} title={invalid?'当前任务无法发送，请选择可用模型':'当前使用 '+model?.label}
-    value={c.routes[key]||''} onChange={e=>void save({...config,center:{...c,routes:{...c.routes,[key]:e.target.value}}})}>
-    <option value="">{invalid?'请选择图片模型':'默认 · '+models.find(m=>m.id===(c.defaultModel||config.backend))?.label}</option>
-    {models.map(m=><option key={m.id} value={m.id} disabled={capture&&!m.vision}>{m.label}</option>)}
+    value={invalid?'':model.id} onChange={e=>void save({...config,center:{...c,routes:{...c.routes,[key]:e.target.value===defaultId?'':e.target.value}}})}>
+    {invalid&&<option value="" hidden disabled>{capture?'请选择图片模型':'请选择模型'}</option>}
+    {models.map(m=><option key={m.id} value={m.id} disabled={capture&&!m.vision}>{m.label}{m.id===defaultId?'（默认）':''}</option>)}
    </select>
    <button className={'btn btn-sm'+(c.prompts[key]?' configured':'')} title={name+'提示词'} onClick={()=>editPrompt(key)}>提示词</button>
   </span>
@@ -38,25 +39,68 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
  const catalog=capture?screenshot:selection
  const ids=capture?captureOrder(config.center.captureActions):config.enabledActions
  const items=ids.flatMap(id=>catalog.filter(a=>a.id===id))
- const extra=catalog.filter(a=>!ids.includes(a.id))
- const [target,setTarget]=useState(-1)
+ const isAI=(id:string)=>id==='ask'||id.startsWith('ocr_')
+ const [target,setTarget]=useState('')
  const origin=useRef(-1)
- const list=useRef<HTMLDivElement>(null)
+
  function update(next:string[]){
   void save(capture?{...config,center:{...config.center,captureActions:next}}:{...config,enabledActions:next})
  }
- function move(from:number,to:number){
-  if(from===to||from<0||to<0||to>=items.length)return
-  const next=items.map(a=>a.id)
-  next.splice(to,0,...next.splice(from,1))
-  update(next)
+ function group(annotation=false){
+  const matches=(id:string)=>!capture||isAI(id)!==annotation
+  const enabled=items.filter(a=>matches(a.id))
+  const extra=catalog.filter(a=>matches(a.id)&&!ids.includes(a.id))
+  function move(from:number,to:number){
+   if(from===to||from<0||to<0||to>=enabled.length)return
+   const sorted=enabled.map(a=>a.id)
+   sorted.splice(to,0,...sorted.splice(from,1))
+   let cursor=0
+   update(ids.map(id=>matches(id)?sorted[cursor++]:id))
+  }
+  function indexAt(handle:HTMLElement,y:number){
+   const rows=Array.from(handle.closest('.bar-list')!.children)
+   const index=rows.findIndex(r=>r.getBoundingClientRect().bottom>y)
+   return index<0?rows.length-1:index
+  }
+  function finish(){origin.current=-1;setTarget('')}
+  function toggle(id:string,label:string,on:boolean){
+   return <button className={'switch'+(on?' on':'')} role="switch" aria-label={label} aria-checked={on}
+    title={(on?'移除':'添加')+label} onClick={()=>{
+     const next=ids.filter(v=>v!==id)
+     if(!on){
+      const last=next.reduce((prev,v,i)=>matches(v)?i:prev,-1)
+      next.splice(last+1,0,id)
+     }
+     update(next)
+    }}/>
+  }
+  return <>
+  {capture&&<h3>{annotation?'标注工具':'AI 工具'}</h3>}
+  <div className="bar-list">
+   {enabled.map((a,i)=><div key={a.id} className={target===a.id?'drop':''}>
+    <span className="bar-grip" title={'拖动'+a.label}
+     onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);origin.current=i;setTarget(a.id)}}
+     onPointerMove={e=>{
+      if(!e.currentTarget.hasPointerCapture(e.pointerId)||origin.current<0)return
+      const scroll=e.currentTarget.closest('main')!,bounds=scroll.getBoundingClientRect()
+      if(e.clientY>bounds.bottom-28)scroll.scrollTop+=16
+      if(e.clientY<bounds.top+28)scroll.scrollTop-=16
+      setTarget(enabled[indexAt(e.currentTarget,e.clientY)].id)
+     }}
+     onPointerCancel={finish} onLostPointerCapture={finish}
+     onPointerUp={e=>{move(origin.current,indexAt(e.currentTarget,e.clientY));finish()}}><GripVertical size={16}/></span>
+    {a.icon}<span className="sc-grow">{a.label}</span>
+    {annotation?toggle(a.id,a.label,true):<>{controls(a.id)}
+    <button className="icon-btn" title={'移除'+a.label} onClick={()=>update(ids.filter(id=>id!==a.id))}><X size={16}/></button></>}
+   </div>)}
+  </div>
+  {!!extra.length&&<><h3>{annotation?'未启用':'可添加的工具'}</h3><div className="bar-list">{extra.map(a=><div key={a.id}>
+   {a.icon}<span className="sc-grow">{a.label}</span>
+   {annotation?toggle(a.id,a.label,false):<>{controls(a.id)}
+   <button title={'添加'+a.label} className="icon-btn" onClick={()=>update([...ids,a.id])}><Plus size={16}/></button></>}
+  </div>)}</div></>}
+  </>
  }
- function indexAt(y:number){
-  const rows=Array.from(list.current!.children)
-  const index=rows.findIndex(r=>r.getBoundingClientRect().bottom>y)
-  return index<0?rows.length-1:index
- }
- function finish(){origin.current=-1;setTarget(-1)}
  return <>
   <div className="sc-row">
    <button className="btn" onClick={()=>editPrompt('global')}>全局提示词</button>
@@ -66,31 +110,11 @@ export function ToolbarSettings({config,save,capture}:{capture:boolean;config:Ap
    {items.map(a=><span key={a.id} title={a.label}>{a.icon}</span>)}
    {!capture&&!items.length?'划词工具栏已隐藏':<span title="关闭"><X size={15}/></span>}
   </div>
-  <p>拖动左侧手柄调整顺序，或使用左右箭头移动。移除的工具可从下方加回。{capture?'双击选区翻译和 Esc 取消仍可用。':'移除全部工具将隐藏划词栏。'}</p>
-  <div className="bar-list" ref={list}>
-   {items.map((a,i)=><div key={a.id} className={target===i?'drop':''}>
-    <span className="bar-grip" title={'拖动'+a.label}
-     onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);origin.current=i;setTarget(i)}}
-     onPointerMove={e=>{
-      if(origin.current<0)return
-      const scroll=list.current!.closest('main')!,bounds=scroll.getBoundingClientRect()
-      if(e.clientY>bounds.bottom-28)scroll.scrollTop+=16
-      if(e.clientY<bounds.top+28)scroll.scrollTop-=16
-      setTarget(indexAt(e.clientY))
-     }}
-     onPointerCancel={finish} onLostPointerCapture={finish}
-     onPointerUp={e=>{move(origin.current,indexAt(e.clientY));finish()}}><GripVertical size={16}/></span>
-    {a.icon}<span className="sc-grow">{a.label}</span>
-    {controls(a.id)}
-    <button className="icon-btn" disabled={!i} title={'左移'+a.label} onClick={()=>move(i,i-1)}><ArrowLeft size={15}/></button>
-    <button className="icon-btn" disabled={i===items.length-1} title={'右移'+a.label} onClick={()=>move(i,i+1)}><ArrowRight size={15}/></button>
-    <button className="icon-btn" title={'移除'+a.label} onClick={()=>update(ids.filter(id=>id!==a.id))}><X size={16}/></button>
-   </div>)}
-  </div>
-  {!!extra.length&&<><h3>可添加的工具</h3><div className="bar-list">{extra.map(a=><div key={a.id}>
-   {a.icon}<span className="sc-grow">{a.label}</span>{controls(a.id)}
-   <button title={'添加'+a.label} className="icon-btn" onClick={()=>update([...ids,a.id])}><Plus size={16}/></button>
-  </div>)}</div></>}
+  <p>拖动左侧手柄调整顺序。{capture?'双击选区翻译和 Esc 取消仍可用。':'移除的工具可从下方加回。移除全部工具将隐藏划词栏。'}</p>
+  {capture?<div className="capture-columns">
+   <section aria-label="AI 工具">{group()}</section>
+   <section aria-label="标注工具">{group(true)}</section>
+  </div>:group()}
   <dialog ref={dialog} className="sc-dialog prompt-dialog">
    <h3>{prompt==='global'?'全局':tasks[prompt]}提示词</h3>
    <p>{prompt==='global'?'划词工具和截图工具共用，保存后对两边生效。':'在全局要求和内置指令上追加，留空使用默认要求。'}</p>
