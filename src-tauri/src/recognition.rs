@@ -85,6 +85,8 @@ pub struct Element {
     #[serde(flatten)]
     rect: Rect,
     control: bool,
+    // Only the role is exposed. Never request UIA names or text values.
+    label: bool,
 }
 
 #[tauri::command]
@@ -339,14 +341,24 @@ mod native {
                                     | UIA_ComboBoxControlTypeId
                                     | UIA_CheckBoxControlTypeId
                                     | UIA_HyperlinkControlTypeId
+                                    | UIA_RadioButtonControlTypeId
+                                    | UIA_HeaderItemControlTypeId
+                                    | UIA_SplitButtonControlTypeId
+                                    | UIA_ThumbControlTypeId
+                                    | UIA_SpinnerControlTypeId
                             )
                         );
+                        let label = role == Some(UIA_TextControlTypeId);
                         let area = r.w as i64 * r.h as i64;
-                        if !out
-                            .iter()
-                            .any(|v: &Element| v.rect == r && v.control == control)
-                        {
-                            out.push(Element { rect: r, control });
+                        if let Some(v) = out.iter_mut().find(|v| v.rect == r) {
+                            v.control |= control;
+                            v.label |= label;
+                        } else {
+                            out.push(Element {
+                                rect: r,
+                                control,
+                                label,
+                            });
                         }
                         branches.push((area, item, 0));
                     }
@@ -379,7 +391,7 @@ pub fn restore_focus(scene: &Scene, overlay: isize) {
 mod tests {
     use super::*;
     #[test]
-    fn inspect_nested_native_button() {
+    fn inspect_nested_native_button_and_label() {
         use windows::{
             core::w,
             Win32::{
@@ -439,7 +451,24 @@ mod tests {
             .unwrap();
             let mut bounds = RECT::default();
             GetWindowRect(button, &mut bounds).unwrap();
-            tx.send((GetCurrentThreadId(), root.0 as isize, bounds))
+            let label = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("按住 Alt"),
+                WS_CHILD | WS_VISIBLE,
+                32,
+                92,
+                87,
+                33,
+                panel,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut text_bounds = RECT::default();
+            GetWindowRect(label, &mut text_bounds).unwrap();
+            tx.send((GetCurrentThreadId(), root.0 as isize, bounds, text_bounds))
                 .unwrap();
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -447,11 +476,18 @@ mod tests {
             }
             DestroyWindow(root).unwrap();
         });
-        let (tid, root, bounds) = rx.recv().unwrap();
+        let (tid, root, bounds, text_bounds) = rx.recv().unwrap();
         let pid = std::process::id();
         let (ox, oy) = (bounds.left - 100, bounds.top - 100);
         let hits = native::inspect(root, pid, 110, 110, ox, oy);
         let outside = native::inspect(root, pid, 90, 90, ox, oy);
+        let text = Rect {
+            x: text_bounds.left - ox,
+            y: text_bounds.top - oy,
+            w: text_bounds.right - text_bounds.left,
+            h: text_bounds.bottom - text_bounds.top,
+        };
+        let labels = native::inspect(root, pid, text.x + 10, text.y + 10, ox, oy);
         unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)).unwrap() };
         fixture.join().unwrap();
         let expected = Rect {
@@ -466,6 +502,12 @@ mod tests {
             serde_json::to_string(&hits).unwrap()
         );
         assert!(!outside.iter().any(|e| e.rect == expected));
+        assert!(
+            labels.iter().any(|e| e.label && e.rect == text),
+            "expected {text:?}, got {}",
+            serde_json::to_string(&labels).unwrap()
+        );
+        assert!(!serde_json::to_string(&labels).unwrap().contains("按住"));
     }
 
     #[test]

@@ -37,6 +37,15 @@ await p.evaluateOnNewDocument(()=>{
   if(cmd==='update_config')return window.cfg=a.next
   if(cmd==='list_history')return []
   if(cmd==='model_request')return a.model?null:[{id:'demo-vl',vision:true},{id:'test2',stream:false}]
+  if(cmd==='inspect_capture'&&sessionStorage.cell){
+   const boxes=[
+    {x:784,y:377,w:665,h:105,control:true},
+    {x:784,y:400,w:87,h:33,label:true},
+    {x:784,y:310,w:20,h:33,label:true},
+    {x:700,y:200,w:16,h:16,control:true}
+   ]
+   return boxes.filter(r=>a.x>=r.x&&a.x<r.x+r.w&&a.y>=r.y&&a.y<r.y+r.h)
+  }
   if(cmd==='inspect_capture'&&sessionStorage.controls)return [{x:108,y:116,w:100,h:52,control:true}]
   if(cmd==='inspect_capture'&&sessionStorage.slow)return new Promise(resolve=>{window.answerLater=()=>resolve([{x:140,y:140,w:350,h:250}])})
   if(cmd==='get_config')return window.cfg={backend:'doubao',openai:{model:'test',apiKey:'',baseUrl:'https://example.invalid/v1'},enabledActions:['ask','translate'],
@@ -44,6 +53,17 @@ await p.evaluateOnNewDocument(()=>{
    center:{captureSettings:JSON.parse(sessionStorage.options||'{}'),captureActions:JSON.parse(sessionStorage.getItem('captureLayout')||'null'),unified:true,disabled:[],order:['doubao','open_ai_compatible'],accounts:[{id:'a',provider:'deepseek',hasKey:true,baseUrl:'https://api.deepseek.com/v1'}],probes:{},profiles:[{id:'open_ai_compatible',account:'a',name:'test',vision:true,api:{model:'test'}}],defaultModel:'doubao',routes:{},prompts:{},record:true,days:30}}
   if(cmd==='get_capture_session'){
    const c=document.createElement('canvas');c.width=innerWidth;c.height=innerHeight
+   if(sessionStorage.cell){
+    c.width*=Number(sessionStorage.cell);c.height*=Number(sessionStorage.cell)
+    const g=c.getContext('2d'),rect={x:0,y:0,w:c.width,h:c.height}
+    g.fillStyle='white';g.fillRect(0,0,c.width,c.height)
+    g.fillStyle='#242729';g.font='24px "Microsoft YaHei", sans-serif'
+    g.fillText('按住 Alt',784,426);g.fillText('W',784,336)
+    g.fillStyle='#222';g.fillRect(130,200,440,180)
+    g.fillStyle='#eee';g.fillText('文件设置',168,260)
+    return {originX:0,originY:0,width:c.width,height:c.height,previewUrl:c.toDataURL(),
+     scene:{screens:[rect],cursor:[934,409],windows:[{rect,children:[]}]}}
+   }
    c.getContext('2d').fillRect(0,0,c.width,c.height)
    if(sessionStorage.rendered){
     const rect={x:0,y:0,w:c.width,h:c.height}
@@ -261,6 +281,39 @@ await expectSize('100 × 52')
 await p.mouse.move(800,505,{steps:20})
 assert(await ev("calls.filter(c=>c.cmd==='inspect_capture').length>2"))
 await ev("delete sessionStorage.controls;delete sessionStorage.options;delete sessionStorage.panels")
+for(const scale of [1,1.5,2]){
+ await p.evaluate(k=>{sessionStorage.cell=k},scale)
+ await view('capture',1536,768)
+ await expectSize('665 × 105')
+ await p.mouse.move(851/scale,418/scale)
+ await expectSize('87 × 33')
+ await p.mouse.wheel({deltaY:-100});await expectSize('665 × 105')
+ await p.mouse.wheel({deltaY:100});await expectSize('87 × 33')
+ await p.mouse.move(934/scale,409/scale);await expectSize('665 × 105')
+ await p.mouse.move(794/scale,330/scale);await expectSize('20 × 33')
+ await p.mouse.move(710/scale,208/scale);await expectSize('16 × 16')
+ await p.mouse.move(851/scale,418/scale);await expectSize('87 × 33')
+ await p.mouse.click(851/scale,418/scale)
+ await p.waitForSelector('.crop-grip')
+ const r=await ev("calls.filter(c=>c.cmd==='remember_crop').at(-1).a.rect")
+ assert.deepEqual([r.x,r.y,r.w,r.h],[784,400,87,33])
+}
+await ev("sessionStorage.cell='1.5';sessionStorage.options=JSON.stringify({deep:false})")
+await view('capture',1536,768)
+await p.waitForSelector('.capture-marquee')
+const run=async(x,y,w,h)=>{
+ await p.mouse.move(x/1.5,y/1.5)
+ try{
+  await p.waitForFunction((w,h)=>{
+   const [width,height]=document.querySelector('.capture-size-badge').innerText.split(' × ').map(Number)
+   return Math.abs(width-w)<=9&&Math.abs(height-h)<=8
+  },{timeout:2200},w,h)
+ }catch{throw new Error('Expected visual label near '+w+'x'+h+' got '+await ev("document.querySelector('.capture-size-badge')?.innerText"))}
+}
+await run(851,418,87,33)
+await run(192,249,96,33)
+await ev("delete sessionStorage.cell;delete sessionStorage.options")
+console.log('PASS: inline text, blank cell, wheel, small controls at 100/150/200%, visual light and dark labels')
 // Feed actual rendered UI pixels to the detector without DOM or UIA rectangles.
 await view('settings',940,690)
 await p.waitForSelector('.model-heading button')
@@ -271,6 +324,16 @@ await view('capture',940,690)
 await p.waitForSelector('.capture-marquee')
 for(const [i,s] of samples.entries()){
  const x=s.x+s.width/2,y=s.y+s.height*(i===1?.75:.5)
+ if(i===0){
+  // A sidebar caption is now more specific than the sidebar itself.
+  await panel(s.x+6,y,s.width,s.height)
+  await p.mouse.move(x,y)
+  await p.waitForFunction(()=>{
+   const r=document.querySelector('.capture-marquee').getBoundingClientRect()
+   return r.width<160&&r.height<32
+  },{timeout:2200})
+  await p.mouse.wheel({deltaY:-100})
+ }
  if(i===1){
   await panel(x,y,s.width,s.height/2)
   await p.mouse.wheel({deltaY:-100})

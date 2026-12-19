@@ -70,12 +70,13 @@ export function CaptureView(){
    if(current||gesture||alt||!settings.auto||manual||dead)return
    const {best}=levels()
    if(preview&&same(preview,best,2))return
-   if(preview&&inside(preview,pointer,3*px())&&!inside(preview,pointer,-3*px()))return
+   // Do not trap a smaller label that starts flush with the cell boundary.
+   if(preview&&inside(preview,pointer,2*px())&&!inside(preview,pointer)&&best.w*best.h>=preview.w*preview.h)return
    preview=best;display(best)
   }
   function schedule(){
    if(!settings.deep||timer||loading||index<0||current||dead||manual||alt||gesture)return
-   if(inspectedIndex===index&&inspected&&Math.hypot(pointer.x-inspected.x,pointer.y-inspected.y)<4*px())return
+   if(inspectedIndex===index&&inspected&&pointer.x===inspected.x&&pointer.y===inspected.y)return
    // Throttle rather than debounce. Continuous movement must not starve UIA.
    timer=window.setTimeout(enrich,16)
   }

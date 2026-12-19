@@ -2,8 +2,8 @@
 import EdgeWorker from './edges.worker?worker&inline'
 import type {Box,Point} from './capture'
 export type Line={pos:number;start:number;end:number}
-export type Grid={vertical:Line[];horizontal:Line[];blocks:Box[]}
-export type Region=Box&{control?:boolean;panel?:boolean}
+export type Grid={vertical:Line[];horizontal:Line[];blocks:Box[];runs:Box[]}
+export type Region=Box&{control?:boolean;panel?:boolean;label?:boolean;run?:boolean}
 
 export function indexFrame(image:HTMLImageElement,callback:(grid:Grid)=>void){
  const w=image.naturalWidth,h=image.naturalHeight
@@ -22,7 +22,7 @@ export function indexFrame(image:HTMLImageElement,callback:(grid:Grid)=>void){
   }
   restore(data.vertical,w/width,h/height)
   restore(data.horizontal,h/height,w/width)
-  for(const b of data.blocks){
+  for(const b of [...data.blocks,...data.runs]){
    b.x=Math.round(b.x*w/width);b.w=Math.round(b.w*w/width)
    b.y=Math.round(b.y*h/height);b.h=Math.round(b.h*h/height)
   }
@@ -105,6 +105,11 @@ export function panelsAt(grid:Grid,p:Point,root:Box):Region[]{
   if(b.x<root.x||b.y<root.y||b.x+b.w>root.x+root.w||b.y+b.h>root.y+root.h)continue
   // Keep the full chat bubble or code panel when its border already fits the text.
   if(!regions.some(r=>r.w*r.h<=b.w*b.h*3))regions.push(b)
+ }
+ for(const b of grid.runs){
+  if(x<b.x||y<b.y||x>=b.x+b.w||y>=b.y+b.h)continue
+  if(b.x<root.x-2||b.y<root.y-2||b.x+b.w>root.x+root.w+2||b.y+b.h>root.y+root.h+2)continue
+  regions.push({...b,run:true})
  }
  return regions
 }

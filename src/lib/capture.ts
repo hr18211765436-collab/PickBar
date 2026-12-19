@@ -22,14 +22,27 @@ export function candidates(scene:Scene,desktop:Box,p:Point,extra:Region[],k:numb
  const visible=parts.filter(r=>inside(r,p)).map(r=>({...r,...clip(r,win)}))
  const levels:Box[]=[]
  const parents=root?.owner?[clip(root.owner,desktop)]:[]
- // Use native coordinates for ties. Small text fragments stay available via
- // the wheel, but should not displace a button, input, image or full panel.
+ // A native inline text rectangle is more precise than the ink estimate.
+ // Exclude the duplicate so one wheel step goes straight to the parent.
+ const labels=visible.filter(r=>r.label&&r.w>=6&&r.h>=6)
+ const sorted=visible.filter(r=>!r.run||!labels.some(b=>
+  b.h<=r.h*2&&b.w<=r.w*1.6+6&&area(clip(b,r))>=area(r)*.55
+ )).sort((a,b)=>area(a)-area(b))
  let best:Box|undefined
- const sorted=visible.sort((a,b)=>area(a)-area(b))
  for(const r of sorted){
-  const element=(r.control||r.panel)&&r.w>=22*k&&r.h>=16*k
+  if(r.run){
+   // Preserve compact buttons and paragraphs on hover. The inner line
+   // remains accessible by wheel. Wide cells can expose even one letter.
+   if(sorted.some(b=>!b.run&&area(b)>=area(r)&&(
+    ((b.control||b.panel)&&b.h<=Math.max(46*k,r.h*2.6)&&b.w<=Math.max(108*k,r.w*2.2))||
+    (!b.label&&b.w<=r.w*1.65&&b.h<=r.h*6)
+   )))continue
+   best=r;break
+  }
+  const fine=(r.label||r.control)&&r.w>=6&&r.h>=6
+  const element=r.panel&&r.w>=22*k&&r.h>=16*k
   const region=r.w>=64*k&&r.h>=28*k&&area(r)>=2600*k*k
-  if(element||region){best=r;break}
+  if(fine||element||region){best=r;break}
  }
  for(const r of [...sorted,win,...parents,screen,desktop].sort((a,b)=>area(a)-area(b))){
   if(r.w>=6&&r.h>=6&&!levels.some(b=>same(b,r,3)))levels.push(r)
