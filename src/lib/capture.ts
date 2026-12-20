@@ -1,7 +1,7 @@
 import type {Region} from './panels'
 export type Point={x:number;y:number}
 export type Box=Point&{w:number;h:number}
-export type Scene={screens:Box[];windows:{rect:Box;children:Box[];owner?:Box}[];cursor?:[number,number];previous?:Box}
+export type Scene={screens:Box[];windows:{rect:Box;children:Box[];owner?:Box}[];cursor?:[number,number];previous?:Box;initial?:[number,Region[]]}
 export const switches={auto:'自动窗口识别',deep:'深度控件识别',content:'内容区域识别',snap:'边缘自动吸附',size:'显示选区尺寸',zoom:'像素放大镜'}
 export type Options=Record<keyof typeof switches,boolean>&{double:string}
 export const defaults:Options={auto:true,deep:true,content:true,snap:true,size:true,zoom:true,double:'ocr_translate'}
@@ -13,21 +13,22 @@ export function clip(a:Box,b:Box){
  const x=Math.max(a.x,b.x),y=Math.max(a.y,b.y)
  return {x,y,w:Math.min(a.x+a.w,b.x+b.w)-x,h:Math.min(a.y+a.h,b.y+b.h)-y}
 }
-export function candidates(scene:Scene,desktop:Box,p:Point,extra:Region[],k:number){
+// A browser can expose a full paragraph as an untyped, very shallow container.
+// Its text and link children have separate bounds. Keep that hierarchy intact.
+export const preciseHit=(r:Region,k:number)=>r.w>=6&&r.h>=6&&(r.label||r.h<=64*k)
+export function candidates(scene:Scene,desktop:Box,p:Point,deep:Region[],extra:Region[],k:number){
  const screen=scene.screens.find(s=>inside(s,p))||desktop
  const index=scene.windows.findIndex(v=>inside(v.rect,p))
  const root=scene.windows[index]
  const win=root?clip(root.rect,desktop):screen
- const parts:Region[]=[...(root?.children||[]),...extra]
- const visible=parts.filter(r=>inside(r,p)).map(r=>({...r,...clip(r,win)}))
+ const native=deep.filter(r=>inside(r,p))
+ const exact=native.some(r=>preciseHit(r,k))
+ // Ink fragments must not split a native text node or add false wheel steps.
+ // Keep visual detection available when only a large generic pane is exposed.
+ const parts:Region[]=[...native,...(root?.children||[]),...(exact?[]:extra)]
+ const sorted=parts.filter(r=>inside(r,p)).map(r=>({...r,...clip(r,win)})).sort((a,b)=>area(a)-area(b))
  const levels:Box[]=[]
  const parents=root?.owner?[clip(root.owner,desktop)]:[]
- // A native inline text rectangle is more precise than the ink estimate.
- // Exclude the duplicate so one wheel step goes straight to the parent.
- const labels=visible.filter(r=>r.label&&r.w>=6&&r.h>=6)
- const sorted=visible.filter(r=>!r.run||!labels.some(b=>
-  b.h<=r.h*2&&b.w<=r.w*1.6+6&&area(clip(b,r))>=area(r)*.55
- )).sort((a,b)=>area(a)-area(b))
  let best:Box|undefined
  for(const r of sorted){
   if(r.run){
@@ -39,7 +40,7 @@ export function candidates(scene:Scene,desktop:Box,p:Point,extra:Region[],k:numb
    )))continue
    best=r;break
   }
-  const fine=(r.label||r.control)&&r.w>=6&&r.h>=6
+  const fine=(exact||r.label||r.control)&&r.w>=6&&r.h>=6
   const element=r.panel&&r.w>=22*k&&r.h>=16*k
   const region=r.w>=64*k&&r.h>=28*k&&area(r)>=2600*k*k
   if(fine||element||region){best=r;break}

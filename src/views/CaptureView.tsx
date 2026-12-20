@@ -1,9 +1,9 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {Annotation,Surface} from '../components/Annotation'
 import {applyResolvedTheme,AppConfig,ScreenCaptureSession} from '../types'
 import {Grid,Region,indexFrame,panelsAt} from '../lib/panels'
-import {Box,Point,Drag,adjust,candidates,clamp,clip,defaults,handles,inside,move,same,snapPoint} from '../lib/capture'
+import {Box,Point,Drag,adjust,candidates,clamp,clip,defaults,handles,inside,move,preciseHit,same,snapPoint} from '../lib/capture'
 import '../styles/capture.css'
 
 type Gesture=Drag&{id:number;started:boolean;last?:Box;origin?:Point}
@@ -51,40 +51,55 @@ export function CaptureView(){
   let current:Box|undefined,preview:Box|undefined,gesture:Gesture|undefined
   let lastClick:Point|undefined,clickTime=0
   let alt=false,pan=false,manual=false,dead=false,loading=false
+  let windowOnly=false
   let extra:Region[]=[],deep:Region[]=[],index=-1,timer=0,frame=0,anchor=pointer
   let grid:Grid|undefined,stopIndex:(()=>void)|undefined
   let inspected:Point|undefined,inspectedIndex=-1
+  let retryTimer=0
+  const attempts=new Map<number,number>()
   const cache=new Map<number,Region[]>()
+  if(settings.deep&&data.initial)cache.set(...data.initial)
   const px=()=>desktop.w/innerWidth
   const point=(e:MouseEvent)=>({x:clamp(Math.round(e.clientX*px()),0,desktop.w-1),y:clamp(Math.round(e.clientY*desktop.h/innerHeight),0,desktop.h-1)})
-  const levels=()=>candidates(data,desktop,pointer,[...deep,...extra],px())
+  const levels=()=>candidates(data,desktop,pointer,deep,extra,px())
   const monitor=()=>data.screens.find(s=>inside(s,pointer))||desktop
   const remember=(r:Box)=>{void invoke('remember_crop',{session:token,rect:r})}
   function commit(r:Box,history=true){
    if(r.w<2||r.h<2)return
    if(current&&history&&!same(current,r))surface.current?.editor.resize(r)
    current=r;preview=r;lastScreen.current=monitor();lock(true);display(r);fail('');remember(r)
+   zoom(undefined)
   }
   undoCrop.current=r=>commit(r,false)
   function refresh(){
    if(current||gesture||alt||!settings.auto||manual||dead)return
-   const {best}=levels()
+   const hit=levels(),best=windowOnly?hit.win:hit.best
    if(preview&&same(preview,best,2))return
    // Do not trap a smaller label that starts flush with the cell boundary.
    if(preview&&inside(preview,pointer,2*px())&&!inside(preview,pointer)&&best.w*best.h>=preview.w*preview.h)return
    preview=best;display(best)
   }
   function schedule(){
-   if(!settings.deep||timer||loading||index<0||current||dead||manual||alt||gesture)return
-   if(inspectedIndex===index&&inspected&&pointer.x===inspected.x&&pointer.y===inspected.y)return
+   if(windowOnly||!settings.deep||timer||loading||index<0||current||dead||manual||alt||gesture)return
+   if(inspectedIndex===index&&inspected&&pointer.x===inspected.x&&pointer.y===inspected.y){
+    // Chromium may initialise accessibility only after the first request.
+    // Limit retries per window, including when resting on empty background.
+    const count=attempts.get(index)||0
+    if(!retryTimer&&count<3&&!deep.some(r=>preciseHit(r,px()))){
+     retryTimer=window.setTimeout(()=>{retryTimer=0;enrich()},count===1?65:140)
+    }
+    return
+   }
+   clearTimeout(retryTimer);retryTimer=0
    // Throttle rather than debounce. Continuous movement must not starve UIA.
    timer=window.setTimeout(enrich,16)
   }
   function enrich(){
    timer=0
-   if(dead||gesture||current||manual||alt||!settings.auto||index<0||loading)return
+   if(windowOnly||dead||gesture||current||manual||alt||!settings.auto||index<0||loading)return
    const at=pointer,root=index
    inspected=at;inspectedIndex=root
+   attempts.set(root,(attempts.get(root)||0)+1)
    loading=true
    void invoke<Region[]>('inspect_capture',{session:token,index:root,...at}).then(rows=>{
     if(dead||!Array.isArray(rows))return
@@ -98,7 +113,9 @@ export function CaptureView(){
   }
   function hover(){
    frame=0
-   if(current||gesture||dead||!settings.auto||alt)return
+   if(current||gesture||dead||!settings.auto)return
+   if(settings.zoom)zoom(pointer)
+   if(alt)return
    if(manual&&Math.hypot(pointer.x-anchor.x,pointer.y-anchor.y)<=5*px())return
    manual=false
    index=data.windows.findIndex(w=>inside(w.rect,pointer))
@@ -117,7 +134,7 @@ export function CaptureView(){
    }catch{ /* Native selection and manual drag remain available. */ }
   }
   function cycle(dir:number){
-   if(!settings.auto||alt||gesture||surface.current&&(!surface.current.idle||surface.current.editor.hasMarks()))return
+   if(!settings.auto||windowOnly||alt||gesture||surface.current&&(!surface.current.idle||surface.current.editor.hasMarks()))return
    const {levels:all,best}=levels()
    const r=current||preview||best
    let i=all.findIndex(v=>same(v,r,2))
@@ -131,7 +148,7 @@ export function CaptureView(){
   function back(){
    if(busy.current)return
    if(gesture){
-    gesture=undefined;setMoving(false);zoom(undefined);display(current||preview);return
+    gesture=undefined;setMoving(false);zoom(undefined);display(current||preview);hover();return
    }
    if(surface.current?.editor.dismiss())return
    if(current){
@@ -209,6 +226,11 @@ export function CaptureView(){
    }
    if(e.key===' '){e.preventDefault();pan=true;hold(true);return}
    if(gesture||surface.current?.editor.drawing()){e.preventDefault();return}
+   if(e.key==='Tab'&&!current&&settings.auto&&!alt&&!e.ctrlKey&&!e.shiftKey){
+    e.preventDefault()
+    if(!e.repeat){windowOnly=!windowOnly;manual=false;preview=undefined;hover()}
+    return
+   }
    if(e.key==='Enter'){
     e.preventDefault()
     if(e.repeat)return
@@ -253,7 +275,7 @@ export function CaptureView(){
   window.addEventListener('blur',blur)
   if(data.cursor)hover()
   return ()=>{
-   dead=true;stopIndex?.();clearTimeout(timer);cancelAnimationFrame(frame)
+   dead=true;stopIndex?.();clearTimeout(timer);clearTimeout(retryTimer);cancelAnimationFrame(frame)
    node.removeEventListener('pointerdown',down,true)
    node.removeEventListener('pointermove',drag)
    node.removeEventListener('pointerup',up)
@@ -289,19 +311,31 @@ export function CaptureView(){
     {locked&&!moving&&handles.map(h=><i key={h} data-edge={h} style={{cursor:h+'-resize',left:h.includes('w')?0:h.includes('e')?'100%':'50%',top:h.includes('n')?0:h.includes('s')?'100%':'50%'}}/>)}
     {locked&&!moving&&['n','s','e','w'].map(h=><b key={h} data-edge={h} style={{cursor:h+'-resize'}}/>)}
    </div>
-   {opts.size&&<div className="capture-size-badge" style={{left:clamp(r.x,corner.x+3,corner.x+corner.w-115),top:r.y>=corner.y+28?r.y-26:corner.y+7}}>{box.w} × {box.h}</div>}
+   {opts.size&&session&&<div className="capture-size-badge" data-origin={`${box.x+session.originX},${box.y+session.originY}`} style={{left:clamp(r.x,corner.x+3,corner.x+corner.w-185),top:r.y>=corner.y+28?r.y-26:corner.y+7}}>{box.w} × {box.h}</div>}
   </>}
-  {lens&&image.current&&<Loupe p={lens} x={lens.x/sx} y={lens.y/sy} screen={screenAt(lens)} image={image.current}/>}
+  {lens&&image.current&&session&&<Loupe p={lens} origin={session} x={lens.x/sx} y={lens.y/sy} screen={screenAt(lens)} image={image.current}/>}
   {error&&<div className="capture-guide-pill">{error}</div>}
  </div>
 }
 
-function Loupe({p,x,y,screen,image}:{p:Point;x:number;y:number;screen:Box;image:HTMLImageElement}){
+function Loupe({p,x,y,screen,image,origin}:{p:Point;x:number;y:number;screen:Box;image:HTMLImageElement;origin:ScreenCaptureSession}){
  const ref=useRef<HTMLCanvasElement>(null)
- useEffect(()=>{
-  const g=ref.current!.getContext('2d')!
-  g.imageSmoothingEnabled=false;g.clearRect(0,0,111,81)
-  g.drawImage(image,p.x-18,p.y-13,37,27,0,0,111,81)
- },[p,image])
- return <div className="crop-lens" style={{left:x+140<screen.x+screen.w?x+19:x-132,top:y+110<screen.y+screen.h?y+19:y-102}}><canvas ref={ref} width={111} height={81}/></div>
+ const color=useRef<HTMLSpanElement>(null)
+ const u=clamp(p.x,0,origin.width-1),v=clamp(p.y,0,origin.height-1)
+ useLayoutEffect(()=>{
+  const g=ref.current!.getContext('2d',{willReadFrequently:true})!
+  g.imageSmoothingEnabled=false;g.clearRect(0,0,135,81)
+  g.drawImage(image,u-7,v-4,15,9,0,0,135,81)
+  const [r,gc,b]=g.getImageData(67,40,1,1).data
+  const rgb=`rgb(${r}, ${gc}, ${b})`
+  color.current!.textContent=rgb
+  ref.current!.parentElement!.style.setProperty('--sample',rgb)
+ },[u,v,image])
+ const left=x+155<screen.x+screen.w?x+16:x-153
+ const top=y+150<screen.y+screen.h?y+16:y-148
+ return <div className="crop-lens" style={{left,top}}>
+  <canvas ref={ref} width={135} height={81}/>
+  <div>({u+origin.originX}, {v+origin.originY})</div>
+  <span ref={color}/>
+ </div>
 }

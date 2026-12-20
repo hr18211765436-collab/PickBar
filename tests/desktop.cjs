@@ -37,6 +37,17 @@ await p.evaluateOnNewDocument(()=>{
   if(cmd==='update_config')return window.cfg=a.next
   if(cmd==='list_history')return []
   if(cmd==='model_request')return a.model?null:[{id:'demo-vl',vision:true},{id:'test2',stream:false}]
+  if(cmd==='inspect_capture'&&sessionStorage.prose){
+   if(window.probes++<2)return [{x:480,y:120,w:2079,h:1340}]
+   return [
+    {x:480,y:120,w:2079,h:1340},
+    {x:784,y:762,w:1473,h:46},
+    {x:784,y:767,w:569,h:37,label:true},
+    {x:1353,y:767,w:230,h:37,control:true},
+    {x:784,y:836,w:1473,h:46},
+    {x:784,y:840,w:495,h:37,label:true}
+   ].filter(r=>a.y>=r.y&&a.y<r.y+r.h)
+  }
   if(cmd==='inspect_capture'&&sessionStorage.cell){
    const boxes=[
     {x:784,y:377,w:665,h:105,control:true},
@@ -53,6 +64,15 @@ await p.evaluateOnNewDocument(()=>{
    center:{captureSettings:JSON.parse(sessionStorage.options||'{}'),captureActions:JSON.parse(sessionStorage.getItem('captureLayout')||'null'),unified:true,disabled:[],order:['doubao','open_ai_compatible'],accounts:[{id:'a',provider:'deepseek',hasKey:true,baseUrl:'https://api.deepseek.com/v1'}],probes:{},profiles:[{id:'open_ai_compatible',account:'a',name:'test',vision:true,api:{model:'test'}}],defaultModel:'doubao',routes:{},prompts:{},record:true,days:30}}
   if(cmd==='get_capture_session'){
    const c=document.createElement('canvas');c.width=innerWidth;c.height=innerHeight
+   if(sessionStorage.prose){
+    window.probes=0;c.width*=2;c.height*=2
+    const g=c.getContext('2d'),rect={x:0,y:0,w:c.width,h:c.height}
+    g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height)
+    g.fillStyle='#222';g.font='27px "Microsoft YaHei"'
+    g.fillText('精细化优化',940,798);g.fillText('正文',784,870)
+    return {originX:-100,originY:0,width:c.width,height:c.height,previewUrl:c.toDataURL(),
+     scene:{screens:[rect],cursor:[999,787],windows:[{rect,children:[]}]}}
+   }
    if(sessionStorage.cell){
     c.width*=Number(sessionStorage.cell);c.height*=Number(sessionStorage.cell)
     const g=c.getContext('2d'),rect={x:0,y:0,w:c.width,h:c.height}
@@ -281,6 +301,22 @@ await expectSize('100 × 52')
 await p.mouse.move(800,505,{steps:20})
 assert(await ev("calls.filter(c=>c.cmd==='inspect_capture').length>2"))
 await ev("delete sessionStorage.controls;delete sessionStorage.options;delete sessionStorage.panels")
+await ev("sessionStorage.prose='1'")
+await view('capture',1536,768)
+await expectSize('569 × 37')
+assert.equal(await ev('window.probes'),3)
+assert.equal(await ev("document.querySelector('.capture-size-badge').dataset.origin"),'684,767')
+await p.mouse.move(500,394)
+await p.mouse.wheel({deltaY:-100});await expectSize('1473 × 46')
+await p.mouse.wheel({deltaY:100});await expectSize('569 × 37')
+await p.mouse.move(700,394);await expectSize('230 × 37')
+await p.mouse.move(660,428);await expectSize('1473 × 46')
+assert.equal(await ev("document.querySelector('.crop-lens span').textContent"),'rgb(255, 255, 255)')
+await p.mouse.click(660,428);await p.waitForSelector('.crop-grip')
+assert(!await p.$('.crop-lens'))
+assert.deepEqual(await ev("calls.filter(c=>c.cmd==='remember_crop').at(-1).a.rect"),{x:784,y:836,w:1473,h:46})
+await ev('delete sessionStorage.prose')
+console.log('PASS: cold retries, native prose over ink fragment, inline link, paragraph whitespace, loupe and confirmed crop')
 for(const scale of [1,1.5,2]){
  await p.evaluate(k=>{sessionStorage.cell=k},scale)
  await view('capture',1536,768)

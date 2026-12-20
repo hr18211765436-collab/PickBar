@@ -28,6 +28,8 @@ pub struct Scene {
     screens: Vec<Rect>,
     windows: Vec<Window>,
     cursor: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initial: Option<(usize, Vec<Element>)>,
     previous: Option<Rect>,
     #[serde(skip)]
     layout: Vec<(i32, i32, u32, u32, u64)>,
@@ -80,13 +82,42 @@ pub fn remember_crop(state: State<'_, AppState>, rect: Rect, session: String) {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Element {
     #[serde(flatten)]
     rect: Rect,
     control: bool,
     // Only the role is exposed. Never request UIA names or text values.
     label: bool,
+}
+
+// Start Chromium's lazy accessibility provider while WebView2 opens the overlay.
+// Never hold the capture lock during an external provider call.
+#[cfg(windows)]
+pub fn prefetch(app: AppHandle, session: String) {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let (index, handle, pid, x, y, ox, oy) = {
+            let guard = state.active_capture.lock().unwrap();
+            let Some(s) = guard.as_ref().filter(|s| s.preview_url == session) else {
+                return;
+            };
+            let Some((x, y)) = s.scene.cursor else { return };
+            let Some((index, w)) = s.scene.windows.iter().enumerate().find(|(_, w)| {
+                let r = &w.rect;
+                x >= r.x && y >= r.y && x < r.x.saturating_add(r.w) && y < r.y.saturating_add(r.h)
+            }) else {
+                return;
+            };
+            (index, w.handle, w.pid, x, y, s.origin_x, s.origin_y)
+        };
+        let hits = native::inspect(handle, pid, x, y, ox, oy);
+        let mut guard = state.active_capture.lock().unwrap();
+        if let Some(s) = guard.as_mut().filter(|s| s.preview_url == session) {
+            s.scene.initial = Some((index, hits));
+        }
+    });
 }
 
 #[tauri::command]
@@ -285,25 +316,30 @@ mod native {
                     let _ = v.SetTransactionTimeout(120);
                     let _ = v.SetConnectionTimeout(120);
                 }
-                // Ask for geometry and roles in one provider round-trip per level.
-                // A raw-view query also reaches unlabelled browser/Electron containers.
+                // FindAllBuildCache with a true search condition still skips non-control
+                // ancestors (e.g. HTML paragraphs). Request the actual raw child tree.
                 let cache = api.CreateCacheRequest()?;
                 cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
                 cache.AddProperty(UIA_ControlTypePropertyId)?;
-                let all = api.CreateTrueCondition()?;
+                cache.SetTreeFilter(&api.RawViewCondition()?)?;
+                cache.SetTreeScope(TreeScope(TreeScope_Element.0 | TreeScope_Children.0))?;
                 let root = api.ElementFromHandle(HWND(handle as _))?;
                 let mut stack = vec![(root, 0, 0)];
                 let start = std::time::Instant::now();
-                let mut budget = 48;
+                // Raw Chromium trees include many nested layout wrappers.
+                let mut budget = 96;
                 while let Some((node, depth, empty)) = stack.pop() {
                     if budget == 0 || start.elapsed().as_millis() > 250 || out.len() >= 512 {
                         break;
                     }
-                    if depth >= 32 {
+                    if depth >= 80 {
                         continue;
                     }
                     budget -= 1;
-                    let Ok(items) = node.FindAllBuildCache(TreeScope_Children, &all, &cache) else {
+                    let Ok(items) = node
+                        .BuildUpdatedCache(&cache)
+                        .and_then(|n| n.GetCachedChildren())
+                    else {
                         continue;
                     };
                     let mut branches = Vec::new();
@@ -319,14 +355,23 @@ mod native {
                             }
                             continue;
                         }
-                        if x < r.x
-                            || y < r.y
-                            || x >= r.x.saturating_add(r.w)
-                            || y >= r.y.saturating_add(r.h)
-                        {
+                        if y < r.y || y >= r.y.saturating_add(r.h) {
                             continue;
                         }
                         let role = item.CachedControlType().ok();
+                        let hit = x >= r.x && x < r.x.saturating_add(r.w);
+                        // Reuse already cached inline siblings when moving horizontally
+                        // between prose, a link and trailing whitespace. Never descend
+                        // into a sibling that does not contain the pointer.
+                        if !hit
+                            && (out.len() >= 128
+                                || !matches!(
+                                    role,
+                                    Some(UIA_TextControlTypeId | UIA_HyperlinkControlTypeId)
+                                ))
+                        {
+                            continue;
+                        }
                         let control = matches!(
                             role,
                             Some(
@@ -360,7 +405,9 @@ mod native {
                                 label,
                             });
                         }
-                        branches.push((area, item, 0));
+                        if hit {
+                            branches.push((area, item, 0));
+                        }
                     }
                     // Explore overlapping siblings too, narrowest first.
                     branches.sort_by_key(|v| v.0);
@@ -390,6 +437,60 @@ pub fn restore_focus(scene: &Scene, overlay: isize) {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    // Invoked by tests/native-capture.cjs against its own temporary Edge profile.
+    #[test]
+    #[ignore]
+    fn browser_geometry() {
+        use windows::{
+            core::w,
+            Win32::{
+                Foundation::{HWND, POINT},
+                Graphics::Gdi::ClientToScreen,
+                UI::WindowsAndMessaging::*,
+            },
+        };
+        #[link(name = "user32")]
+        extern "system" {
+            fn SetThreadDpiAwarenessContext(ctx: isize) -> isize;
+        }
+        let pid: u32 = std::env::var("ASKNOW_TEST_PID").unwrap().parse().unwrap();
+        let points: Vec<(i32, i32)> =
+            serde_json::from_str(&std::env::var("ASKNOW_POINTS").unwrap()).unwrap();
+        let old = unsafe { SetThreadDpiAwarenessContext(-4) };
+        let mut scene = Scene::default();
+        native::collect(&mut scene, -32000, -32000, true);
+        let window = scene
+            .windows
+            .iter()
+            .filter(|w| w.pid == pid)
+            .max_by_key(|w| w.rect.w * w.rect.h)
+            .unwrap();
+        let mut origin = POINT::default();
+        unsafe {
+            let child = FindWindowExW(
+                HWND(window.handle as _),
+                None,
+                w!("Chrome_RenderWidgetHostHWND"),
+                None,
+            )
+            .unwrap();
+            assert!(ClientToScreen(child, &mut origin).as_bool());
+        }
+        for (x, y) in points {
+            let start = std::time::Instant::now();
+            let result = native::inspect(window.handle, pid, x, y, origin.x, origin.y);
+            println!(
+                "HIT {} {}",
+                start.elapsed().as_millis(),
+                serde_json::to_string(&result).unwrap()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(90));
+        }
+        unsafe {
+            SetThreadDpiAwarenessContext(old);
+        }
+    }
+
     #[test]
     fn inspect_nested_native_button_and_label() {
         use windows::{

@@ -918,6 +918,11 @@ fn open_capture_overlay(app: &AppHandle) -> Result<(), String> {
         .push(&format!("screen_capture {}x{} in {}ms", w, h, capture_ms));
     let token=sess.preview_url.clone();
     *app.state::<AppState>().active_capture.lock().unwrap() = Some(sess);
+    #[cfg(windows)]
+    if enabled && app.state::<AppState>().config.lock().unwrap().center.capture_settings
+        .get("deep").and_then(|v| v.as_bool()).unwrap_or(true) {
+        recognition::prefetch(app.clone(), token.clone());
+    }
 
     let overlay=WebviewWindowBuilder::new(
         app,
